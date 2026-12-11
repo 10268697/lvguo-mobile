@@ -121,6 +121,19 @@ class _DanmakuLayerState extends State<DanmakuLayer> with SingleTickerProviderSt
   static const _maxVisible = [8, 16, 28, 56];
   static const _areaFrac = [0.25, 0.50, 0.75, 0.92];
 
+  /// 按区域档位计算「弹幕区高度 + 可用轨道数」。
+  /// 4 = 1行、5 = 2行：固定轨道数，不再受屏幕高度比例影响；
+  /// 0~3 沿用原来的 1/4 屏、半屏、3/4 屏、全屏比例。
+  static (int, double) areaLayout(double viewportH, double fontSize, int areaLevel) {
+    final laneH = fontSize * 1.54;
+    // 行模式额外留 3px，避免描边阴影被 ClipRect 切掉
+    if (areaLevel == 4) return (1, laneH + 3);
+    if (areaLevel == 5) return (2, laneH * 2 + 3);
+    final frac = _areaFrac[areaLevel.clamp(0, 3)];
+    final h = viewportH * frac;
+    return ((h / laneH).floor().clamp(2, 16).toInt(), h);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -200,8 +213,7 @@ class _DanmakuLayerState extends State<DanmakuLayer> with SingleTickerProviderSt
       _paintTick.value++;
     }
     if (oldWidget.settings.areaLevel != widget.settings.areaLevel) {
-      final frac = _areaFrac[widget.settings.areaLevel.clamp(0, 3)];
-      final maxLanes = ((_viewportH * frac) / (widget.settings.fontSize * 1.54)).floor().clamp(2, 16);
+      final (maxLanes, _) = areaLayout(_viewportH, widget.settings.fontSize, widget.settings.areaLevel);
       _live.removeWhere((b) => b.lane >= maxLanes);
       _paintTick.value++;
     }
@@ -405,24 +417,27 @@ class _DanmakuLayerState extends State<DanmakuLayer> with SingleTickerProviderSt
     if (!widget.settings.enabled) {
       return const SizedBox.shrink();
     }
-    final frac = _areaFrac[widget.settings.areaLevel.clamp(0, 3)];
 
     return IgnorePointer(
       child: RepaintBoundary(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final w = constraints.maxWidth;
-            final h = constraints.maxHeight * frac;
             final laneH = widget.settings.fontSize * 1.54;
+            final (areaLanes, areaH) = areaLayout(
+              constraints.maxHeight,
+              widget.settings.fontSize,
+              widget.settings.areaLevel,
+            );
             _viewportW = w;
             _viewportH = constraints.maxHeight;
-            _lanes = (h / laneH).floor().clamp(2, 16);
+            _lanes = areaLanes.clamp(1, 16).toInt();
 
             return Align(
               alignment: Alignment.topCenter,
               child: SizedBox(
                 width: w,
-                height: h,
+                height: areaH,
                 child: ClipRect(
                   child: CustomPaint(
                     painter: _DanmakuPainter(
@@ -712,9 +727,10 @@ class _DanmakuSettingsSheet extends StatelessWidget {
                 _segRow(
                   c,
                   '区域',
-                  const ['1/4屏', '半屏', '3/4屏', '全屏'],
+                  DanmakuSettings.areaLabels,
                   s.areaLevel,
                   (i) => AppState.instance.setDanmaku(s.copyWith(areaLevel: i)),
+                  values: DanmakuSettings.areaValues,
                 ),
               ],
             ),
@@ -765,33 +781,40 @@ class _DanmakuSettingsSheet extends StatelessWidget {
     String label,
     List<String> labels,
     int current,
-    ValueChanged<int> onPick,
-  ) {
+    ValueChanged<int> onPick, {
+    List<int>? values,
+  }) {
     return Row(
       children: [
         SizedBox(width: 48, child: Text(label, style: TextStyle(color: c.t2, fontSize: 12))),
         Expanded(
           child: Row(
             children: List.generate(labels.length, (i) {
-              final on = i == current;
+              final value = (values != null && i < values.length) ? values[i] : i;
+              final on = value == current;
               return Expanded(
                 child: Padding(
                   padding: EdgeInsets.only(left: i == 0 ? 0 : 6),
                   child: GestureDetector(
-                    onTap: () => onPick(i),
+                    onTap: () => onPick(value),
                     child: Container(
                       height: 28,
                       alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
                       decoration: BoxDecoration(
                         color: on ? c.accent : c.fill2,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: Text(
-                        labels[i],
-                        style: TextStyle(
-                          color: on ? c.accentInk : c.t1,
-                          fontSize: 11.5,
-                          fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          labels[i],
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: on ? c.accentInk : c.t1,
+                            fontSize: 11.5,
+                            fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                          ),
                         ),
                       ),
                     ),

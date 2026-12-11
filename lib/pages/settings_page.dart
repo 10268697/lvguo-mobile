@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../core/app_state.dart';
+import '../core/core_updater.dart';
 import '../core/lvguo_core.dart';
 import '../core/theme.dart';
 import '../core/update_service.dart';
@@ -430,9 +431,10 @@ class _SettingsPageState extends State<SettingsPage> {
                                       _miniSegRow(
                                         c,
                                         label: '区域',
-                                        options: const ['1/4屏', '半屏', '3/4屏', '全屏'],
+                                        options: DanmakuSettings.areaLabels,
                                         selected: dm.areaLevel,
-                                        onSelected: (i) => s.setDanmaku(dm.copyWith(areaLevel: i)),
+                                        values: DanmakuSettings.areaValues,
+                                        onSelected: (v) => s.setDanmaku(dm.copyWith(areaLevel: v)),
                                       ),
                                     ],
                                   ),
@@ -706,6 +708,7 @@ class _SettingsPageState extends State<SettingsPage> {
     required List<String> options,
     required int selected,
     required ValueChanged<int> onSelected,
+    List<int>? values,
   }) {
     return Row(
       children: [
@@ -713,26 +716,32 @@ class _SettingsPageState extends State<SettingsPage> {
         Expanded(
           child: Row(
             children: List.generate(options.length, (i) {
-              final on = i == selected;
+              final value = (values != null && i < values.length) ? values[i] : i;
+              final on = value == selected;
               return Expanded(
                 child: Padding(
                   padding: EdgeInsets.only(right: i == options.length - 1 ? 0 : 6),
                   child: GestureDetector(
-                    onTap: () => onSelected(i),
+                    onTap: () => onSelected(value),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 160),
                       height: 30,
                       alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
                       decoration: BoxDecoration(
                         color: on ? c.accent : c.fill2,
                         borderRadius: BorderRadius.circular(9),
                       ),
-                      child: Text(
-                        options[i],
-                        style: TextStyle(
-                          color: on ? c.accentInk : c.t1,
-                          fontSize: 11.5,
-                          fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          options[i],
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: on ? c.accentInk : c.t1,
+                            fontSize: 11.5,
+                            fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                          ),
                         ),
                       ),
                     ),
@@ -1002,27 +1011,25 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _checkCoreUpdate(BuildContext context) async {
-    showLvguoToast(context, '正在检查核心引擎更新...');
+    showLvguoToast(context, '正在检查上游核心引擎更新...');
     try {
-      final res = await LvguoCore.instance.coreUpdateCheck(download: true);
+      final info = await UpstreamCoreUpdater.instance.checkAndStage();
       if (!context.mounted) return;
-      final staged = (res['stagedVersion'] ?? res['latestVersion'] ?? '').toString().trim();
-      final state = (res['state'] ?? '').toString().toLowerCase();
-      final updated = res['updated'] == true ||
-          res['staged'] == true ||
-          state == 'staged' ||
-          state == 'ready' ||
-          (staged.isNotEmpty && staged != LvguoCore.instance.coreVersion);
-      if (updated && staged.isNotEmpty) {
+      if (info.staged) {
         await showGlassDialog<bool>(
           context: context,
           title: '核心引擎已更新',
-          content: '已下载 LvguoCore $staged，重启应用后生效。',
+          content: '已从上游 ${info.releaseTag} 下载 LvguoCore ${info.latestVersion}，重启应用后生效。',
           confirmText: '知道了',
           cancelText: '稍后',
         );
+      } else if (info.hasUpdate) {
+        showLvguoToast(context, '发现核心更新 ${info.latestVersion}，请稍后重试');
+      } else if (!info.checked) {
+        showLvguoToast(context, '暂未取到上游核心版本信息，请稍后重试');
       } else {
-        showLvguoToast(context, '核心引擎已是最新版本');
+        final cur = info.currentVersion.isNotEmpty ? info.currentVersion : '内置';
+        showLvguoToast(context, '核心引擎已是最新版本（$cur）');
       }
     } catch (e) {
       if (context.mounted) {

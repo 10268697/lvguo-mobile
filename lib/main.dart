@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'core/app_state.dart';
 import 'core/lvguo_core.dart';
+import 'core/nav.dart';
 import 'core/theme.dart';
 import 'pages/shell_page.dart';
 
@@ -74,6 +75,7 @@ class _LvguoMobileAppState extends State<LvguoMobileApp> with WidgetsBindingObse
           theme: buildLvguoTheme(Brightness.light),
           darkTheme: buildLvguoTheme(Brightness.dark),
           themeMode: s.effectiveThemeMode,
+          navigatorObservers: [lvguoRouteObserver],
           builder: (context, child) {
             if (child == null) return const SizedBox.shrink();
             final mq = MediaQuery.of(context);

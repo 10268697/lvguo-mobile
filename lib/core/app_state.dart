@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'core_updater.dart';
 import 'lvguo_core.dart';
 
 enum SleepTimerMode { off, afterEpisode, minutes }
@@ -13,7 +15,13 @@ class DanmakuSettings {
   final double opacity; // 0.3..1.0
   final int speedLevel; // 0慢 1适中 2快 3极快
   final int densityLevel; // 0少 1正常 2多 3不限
-  final int areaLevel; // 0: 1/4屏, 1: 半屏, 2: 3/4屏, 3: 全屏
+  // 0: 1/4屏, 1: 半屏, 2: 3/4屏, 3: 全屏, 4: 1行, 5: 2行
+  // 0~3 沿用旧语义，4/5 为后加的更小区域（固定 1/2 条轨道），旧配置不会失效
+  final int areaLevel;
+
+  /// 区域选项取值（UI 展示顺序：1行 → 2行 → 1/4屏 → … → 全屏）
+  static const List<int> areaValues = [4, 5, 0, 1, 2, 3];
+  static const List<String> areaLabels = ['1行', '2行', '1/4屏', '半屏', '3/4屏', '全屏'];
 
   const DanmakuSettings({
     this.enabled = true,
@@ -58,7 +66,7 @@ class DanmakuSettings {
       opacity: (m['opacity'] is num) ? (m['opacity'] as num).toDouble().clamp(0.25, 1.0) : 0.88,
       speedLevel: (m['speedLevel'] is int) ? (m['speedLevel'] as int).clamp(0, 3) : 1,
       densityLevel: (m['densityLevel'] is int) ? (m['densityLevel'] as int).clamp(0, 3) : 1,
-      areaLevel: (m['areaLevel'] is int) ? (m['areaLevel'] as int).clamp(0, 3) : 1,
+      areaLevel: (m['areaLevel'] is int) ? (m['areaLevel'] as int).clamp(0, 5) : 1,
     );
   }
 }
@@ -172,6 +180,8 @@ class AppState extends ChangeNotifier {
       final supportDir = await getApplicationSupportDirectory();
       final dataDir = '${supportDir.path}/lvguo_core';
       await LvguoCore.instance.init(dataDir);
+      // Android：冷启动后静默检查上游 lvguo-core 是否有更新的核心，有则暂存待下次启动生效
+      if (Platform.isAndroid) UpstreamCoreUpdater.instance.autoCheck();
 
       // 打开首页前并行预载首屏核心数据（最多等待 700ms，不阻塞进页，命中 _inflight 去重）
       final homePreload = Future.wait([

@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../widgets/glass.dart';
 import 'native_bridge.dart';
 import 'theme.dart';
 
@@ -35,9 +35,12 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String _baseUrl = 'https://update.pengfei.ink';
-  static const String _appId = 'ink.pengfei.lvguo_mobile';
-  static const String _channel = 'stable';
+  /// 本仓库（fork）的 Release 清单：由 CI 在每次发版时生成并作为 Release 资源上传。
+  /// 形如 `https://github.com/10268697/lvguo-mobile/releases/latest/download/version.json`，
+  /// 静态清单恒为最新版本，是否真的有更新由客户端比较 versionCode 决定。
+  static const String repo = '10268697/lvguo-mobile';
+  static const String _manifestUrl =
+      'https://github.com/10268697/lvguo-mobile/releases/latest/download/version.json';
 
   String appVersionName = '1.0.0';
   int appVersionCode = 1;
@@ -53,29 +56,36 @@ class UpdateService {
 
   Future<AppUpdateInfo> checkAppUpdate() async {
     await loadAppVersion();
-    final uri = Uri.parse(
-      '$_baseUrl/api/v1/check?app=$_appId&versionCode=$appVersionCode&channel=$_channel',
-    );
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    // HttpClient 默认跟随重定向，GitHub Release 资产的 302 能正常穿过
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.getUrl(uri);
+      final req = await client.getUrl(Uri.parse(_manifestUrl));
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final resp = await req.close().timeout(const Duration(seconds: 8));
-      final body = await resp.transform(utf8.decoder).join();
+      req.headers.set(HttpHeaders.userAgentHeader, 'lvguo-mobile/$appVersionName');
+      final resp = await req.close().timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) {
         return const AppUpdateInfo(hasUpdate: false);
       }
+      final body = await resp.transform(utf8.decoder).join();
+      if (body.trim().isEmpty) return const AppUpdateInfo(hasUpdate: false);
       final data = jsonDecode(body);
       if (data is! Map) return const AppUpdateInfo(hasUpdate: false);
-      final hasUpdate = data['update'] == true;
-      if (!hasUpdate) return const AppUpdateInfo(hasUpdate: false);
+
+      final versionCode =
+          (data['versionCode'] is num) ? (data['versionCode'] as num).toInt() : 0;
+      final versionName = (data['versionName'] ?? '').toString();
+      final url = (data['url'] ?? '').toString();
+      // 静态清单本身即最新版本：没有更高 versionCode 或没有下载地址就当「已是最新」
+      if (data['update'] == false || versionCode <= appVersionCode || url.isEmpty) {
+        return AppUpdateInfo(hasUpdate: false, versionName: versionName, versionCode: versionCode);
+      }
       return AppUpdateInfo(
         hasUpdate: true,
-        versionName: (data['versionName'] ?? '').toString(),
-        versionCode: (data['versionCode'] is num) ? (data['versionCode'] as num).toInt() : 0,
+        versionName: versionName,
+        versionCode: versionCode,
         size: (data['size'] is num) ? (data['size'] as num).toInt() : 0,
         sha256: (data['sha256'] ?? '').toString(),
-        url: (data['url'] ?? '').toString(),
+        url: url,
         notes: (data['notes'] ?? '').toString().trim(),
         force: data['force'] == true,
         kind: (data['kind'] ?? 'full').toString(),
@@ -98,6 +108,7 @@ class UpdateService {
   Future<String> downloadApk(
     String url, {
     required void Function(double progress) onProgress,
+    String expectedSha256 = '',
   }) async {
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/lvguo_update.apk');
@@ -124,6 +135,16 @@ class UpdateService {
         }
       } finally {
         await sink.close();
+      }
+      // 清单里带 sha256 时做一次完整性校验，避免半包 / 代理劫持导致装包失败
+      if (expectedSha256.isNotEmpty) {
+        final digest = sha256.convert(await file.readAsBytes()).toString();
+        if (digest != expectedSha256.toLowerCase().trim()) {
+          try {
+            await file.delete();
+          } catch (_) {}
+          throw Exception('安装包校验失败，请重试');
+        }
       }
       onProgress(1.0);
       return file.path;
@@ -285,6 +306,7 @@ class UpdateService {
                                   try {
                                     final path = await downloadApk(
                                       info.url,
+                                      expectedSha256: info.sha256,
                                       onProgress: (p) {
                                         if (ctx.mounted) setDlg(() => progress = p);
                                       },

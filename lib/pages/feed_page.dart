@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import '../core/app_state.dart';
 import '../core/format.dart';
 import '../core/lvguo_core.dart';
+import '../core/nav.dart';
 import '../core/theme.dart';
 import '../widgets/comment_sheet.dart';
 import '../widgets/danmaku_layer.dart';
@@ -24,7 +25,7 @@ class FeedPage extends StatefulWidget {
   State<FeedPage> createState() => _FeedPageState();
 }
 
-class _FeedPageState extends State<FeedPage> {
+class _FeedPageState extends State<FeedPage> with RouteAware {
   static const _channels = [
     ('hot', '热播'),
     ('new', '新剧'),
@@ -62,6 +63,62 @@ class _FeedPageState extends State<FeedPage> {
   Duration _pos = Duration.zero;
   Duration _dur = Duration.zero;
   bool _isPlaying = false;
+
+  /// 是否有别的路由（详情页 / 播放页 / 登录页…）压在本页之上。
+  /// 被压住期间一律停掉所有播放器，并禁止任何自动连播把声音重新拉起来。
+  bool _routeCovered = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) {
+      lvguoRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() {
+    // 详情页 / 播放页等被压栈：立刻交还音频
+    _coveredByRoute(true);
+  }
+
+  @override
+  void didPopNext() {
+    // 回到追剧页栈顶：按当前 tab 是否激活决定是否续播
+    _coveredByRoute(false);
+    if (!widget.isActive) return;
+    final ctrl = _controllers[_current];
+    if (ctrl != null && ctrl.value.isInitialized) {
+      ctrl.removeListener(_onTick);
+      ctrl.addListener(_onTick);
+      ctrl.play();
+      if (mounted) {
+        setState(() {
+          _isPlaying = true;
+          _dur = ctrl.value.duration;
+          _pos = ctrl.value.position;
+        });
+      }
+    } else if (_items.isNotEmpty) {
+      _activate(_current);
+    }
+  }
+
+  void _coveredByRoute(bool covered) {
+    _routeCovered = covered;
+    if (!covered) return;
+    for (final c in _controllers.values) {
+      if (c.value.isPlaying) c.pause();
+    }
+    _nextEpCtrl?.pause();
+    if (mounted && _isPlaying) {
+      setState(() => _isPlaying = false);
+    }
+  }
+
+  /// 被其他路由压住或当前 tab 不活跃时，禁止任何自动播放。
+  bool get _canAutoPlay => mounted && widget.isActive && !_routeCovered;
 
   @override
   void initState() {
@@ -116,12 +173,15 @@ class _FeedPageState extends State<FeedPage> {
           if (ctrl != null && ctrl.value.isInitialized) {
             ctrl.removeListener(_onTick);
             ctrl.addListener(_onTick);
-            ctrl.play();
-            setState(() {
-              _isPlaying = true;
-              _dur = ctrl.value.duration;
-              _pos = ctrl.value.position;
-            });
+            // 被其他路由压住时（例如正在详情页/播放页）绝不偷偷起播
+            if (!_routeCovered) {
+              ctrl.play();
+              setState(() {
+                _isPlaying = true;
+                _dur = ctrl.value.duration;
+                _pos = ctrl.value.position;
+              });
+            }
             if (_current + 1 < _items.length) {
               _prepare(_current + 1, autoPlay: false);
               _loadSlideDetail(pickId(_items[_current + 1]));
@@ -141,6 +201,7 @@ class _FeedPageState extends State<FeedPage> {
 
   @override
   void dispose() {
+    lvguoRouteObserver.unsubscribe(this);
     _disposeNextEpCtrl();
     for (final c in _controllers.values) {
       c.removeListener(_onTick);
@@ -404,14 +465,14 @@ class _FeedPageState extends State<FeedPage> {
   void _openDetail(Map<String, dynamic> it) {
     final id = pickId(it);
     if (id.isEmpty) return;
-    _controllers[_current]?.pause();
+    _pauseAllForRoute();
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => DetailPage(seriesId: id, preview: it),
       ),
     ).then((_) {
-      if (mounted && widget.isActive) _controllers[_current]?.play();
+      if (mounted && widget.isActive && !_routeCovered) _controllers[_current]?.play();
     });
   }
 
@@ -421,7 +482,7 @@ class _FeedPageState extends State<FeedPage> {
       _openDetail(it);
       return;
     }
-    _controllers[_current]?.pause();
+    _pauseAllForRoute();
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -435,8 +496,17 @@ class _FeedPageState extends State<FeedPage> {
         ),
       ),
     ).then((_) {
-      if (mounted && widget.isActive) _controllers[_current]?.play();
+      if (mounted && widget.isActive && !_routeCovered) _controllers[_current]?.play();
     });
+  }
+
+  /// push 新路由前先彻底停掉追剧页所有播放器，避免转场动画期间两路声音叠加。
+  void _pauseAllForRoute() {
+    for (final c in _controllers.values) {
+      if (c.value.isPlaying) c.pause();
+    }
+    _nextEpCtrl?.pause();
+    if (mounted && _isPlaying) setState(() => _isPlaying = false);
   }
 
   Future<void> _prepare(int idx, {required bool autoPlay}) async {
@@ -446,7 +516,7 @@ class _FeedPageState extends State<FeedPage> {
     }
     if (_controllers.containsKey(idx)) {
       final ctrl = _controllers[idx]!;
-      if (autoPlay && _current == idx && widget.isActive) {
+      if (autoPlay && _current == idx && _canAutoPlay) {
         ctrl.removeListener(_onTick);
         ctrl.addListener(_onTick);
         await ctrl.play();
@@ -509,6 +579,8 @@ class _FeedPageState extends State<FeedPage> {
 
   Future<void> _advanceEpisode(int idx) async {
     if (_advancingSlides.contains(idx) || idx < 0 || idx >= _items.length) return;
+    // 页面被其他路由压住 / tab 不活跃时不允许自动连播把声音重新拉起来
+    if (_routeCovered || !widget.isActive) return;
     _advancingSlides.add(idx);
     try {
       final item = _items[idx];
@@ -662,7 +734,7 @@ class _FeedPageState extends State<FeedPage> {
         return;
       }
       _controllers[idx] = ctrl;
-      if ((autoPlay || _current == idx) && _current == idx && widget.isActive) {
+      if ((autoPlay || _current == idx) && _current == idx && _canAutoPlay) {
         ctrl.removeListener(_onTick);
         ctrl.addListener(_onTick);
         await ctrl.play();
@@ -683,7 +755,7 @@ class _FeedPageState extends State<FeedPage> {
 
   void _onTick() {
     final ctrl = _controllers[_current];
-    if (ctrl == null || !mounted || _scrubbing) return;
+    if (ctrl == null || !mounted || _scrubbing || _routeCovered || !widget.isActive) return;
     final v = ctrl.value;
     if (v.isInitialized &&
         v.duration > const Duration(milliseconds: 500) &&
@@ -771,6 +843,13 @@ class _FeedPageState extends State<FeedPage> {
             .toList()
         : null;
 
+    // 交接后追剧页剩下的其余滑页播放器一律停掉：全屏播放页暂停时不允许它们出声
+    for (final e in _controllers.entries) {
+      if (e.key != slideIdx && e.value.value.isPlaying) {
+        e.value.pause();
+      }
+    }
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -787,7 +866,7 @@ class _FeedPageState extends State<FeedPage> {
         ),
       ),
     ).then((_) {
-      if (!mounted || !widget.isActive) return;
+      if (!mounted || !widget.isActive || _routeCovered) return;
       if (_controllers[_current] != null) {
         _controllers[_current]!.play();
       } else {

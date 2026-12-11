@@ -1,0 +1,166 @@
+name: 绿果移动版 APK 构建与发布
+
+# 触发方式：
+#   1) 打 tag  v<版本号>（例如 v1.0.1）→ 自动构建、签名、生成 version.json 并发布 Release
+#   2) Actions 页面手动 Run workflow（可临时覆盖版本名/版本号/更新说明）
+# 版本号唯一来源：pubspec.yaml 的 `version: <name>+<code>`，tag 仅用于触发与 Release 标题。
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: '版本名（留空则取 pubspec.yaml）'
+        required: false
+        default: ''
+      version_code:
+        description: '版本号整数（留空则取 pubspec.yaml）'
+        required: false
+        default: ''
+      notes:
+        description: '更新说明（留空自动生成）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: APK（arm64-v8a）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析版本信息
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 默认取 pubspec.yaml 的 version: <name>+<code>
+          RAW="$(grep -E '^version:' pubspec.yaml | head -1 | cut -d: -f2 | tr -d ' ')"
+          NAME="${RAW%%+*}"
+          CODE="${RAW##*+}"
+          if [ "$CODE" = "$RAW" ] || [ -z "$CODE" ]; then CODE=1; fi
+
+          REF_TAG="${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if [ -n "$REF_TAG" ] && [[ "$REF_TAG" =~ ^v[0-9] ]]; then
+            # 打 tag 时以 tag 为发布版本，versionCode 按 major*10000+minor*100+patch 推导，保证单调递增
+            TAG="$REF_TAG"
+            NAME="${REF_TAG#v}"
+            IFS='.' read -r MA MI PA <<< "$NAME"
+            MA="${MA//[!0-9]/}"; MI="${MI//[!0-9]/}"; PA="${PA//[!0-9]/}"
+            CODE=$(( ${MA:-0} * 10000 + ${MI:-0} * 100 + ${PA:-0} ))
+          else
+            TAG="v$NAME"
+          fi
+
+          # 手动触发时允许覆盖
+          if [ -n "${{ inputs.version_name }}" ]; then NAME="${{ inputs.version_name }}"; fi
+          if [ -n "${{ inputs.version_code }}" ]; then CODE="${{ inputs.version_code }}"; fi
+
+          NOTES="${{ inputs.notes }}"
+          if [ -z "$NOTES" ]; then NOTES="绿果移动版 $NAME 自动构建发布"; fi
+          printf '%s\n' "$NOTES" > release-notes.md
+          {
+            echo "name=$NAME"
+            echo "code=$CODE"
+            echo "tag=$TAG"
+            echo "apk=lvguo-mobile-$NAME.apk"
+          } >> "$GITHUB_OUTPUT"
+          echo "版本：$NAME ($CODE)  tag=$TAG"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # 首次构建要拉 AGP 9 / Kotlin / AndroidX 全套依赖，缓存后发版会快很多
+      - name: 缓存 Gradle 依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # 每次发版都把上游 lvguo-core 最新核心打进 APK：即使热更不可用也能播最新解析链路
+      - name: 同步上游最新核心（lvguo-core）
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tool/sync_upstream_core.py --dest android/app/src/main/jniLibs --allow-fail
+
+      - name: 恢复签名密钥
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_B64:-}" ]; then
+            echo "::error::缺少 Secret ANDROID_KEYSTORE_BASE64，无法签名。请在 Settings → Secrets and variables → Actions 配置。"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "LVGUO_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: 构建并签名 APK
+        env:
+          LVGUO_STORE_PASSWORD: ${{ secrets.LVGUO_STORE_PASSWORD }}
+          LVGUO_KEY_PASSWORD: ${{ secrets.LVGUO_KEY_PASSWORD }}
+          LVGUO_KEY_ALIAS: ${{ secrets.LVGUO_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --build-name "${{ steps.ver.outputs.name }}" \
+            --build-number "${{ steps.ver.outputs.code }}"
+          mkdir -p out
+          cp build/app/outputs/flutter-apk/app-release.apk "out/${{ steps.ver.outputs.apk }}"
+          ls -lh "out/${{ steps.ver.outputs.apk }}"
+
+      - name: 校验签名
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          APKSIGNER="$(ls "$SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose "out/${{ steps.ver.outputs.apk }}"
+
+      - name: 生成 version.json
+        run: |
+          set -euo pipefail
+          python3 tool/gen_version_json.py \
+            --apk "out/${{ steps.ver.outputs.apk }}" \
+            --version-name "${{ steps.ver.outputs.name }}" \
+            --version-code "${{ steps.ver.outputs.code }}" \
+            --notes "$(cat release-notes.md)" \
+            --url "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/${{ steps.ver.outputs.apk }}" \
+            --out out/version.json
+          cat out/version.json
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.ver.outputs.tag }}"
+          APK="out/${{ steps.ver.outputs.apk }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" out/version.json --clobber
+          else
+            gh release create "$TAG" "$APK" out/version.json \
+              --title "$TAG" \
+              --notes-file release-notes.md \
+              --latest
+          fi

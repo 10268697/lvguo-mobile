@@ -1,8 +1,15 @@
+import java.io.File
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// 发布签名：CI 从 Secrets 还原 keystore 后通过环境变量注入（与 lvguo-Android 同名）。
+// 本地没有这些环境变量时自动回退 debug 签名，保证 `flutter run --release` 仍可用。
+val releaseKeystorePath: String = System.getenv("LVGUO_KEYSTORE") ?: ""
+val hasReleaseKeystore: Boolean = releaseKeystorePath.isNotEmpty() && File(releaseKeystorePath).exists()
 
 android {
     namespace = "ink.pengfei.lvguo_mobile"
@@ -39,11 +46,25 @@ android {
         abortOnError = false
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = File(releaseKeystorePath)
+                storePassword = System.getenv("LVGUO_STORE_PASSWORD")
+                keyAlias = System.getenv("LVGUO_KEY_ALIAS")
+                keyPassword = System.getenv("LVGUO_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                // 本地未配置签名密钥时沿用 debug 签名，仅用于自测
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

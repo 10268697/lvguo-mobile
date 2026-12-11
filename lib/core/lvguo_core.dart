@@ -5,6 +5,9 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart' show rootBundle;
+
+import 'semver.dart';
 
 typedef _LvguoCoreVersionNative = Pointer<Utf8> Function();
 typedef _LvguoCoreVersionDart = Pointer<Utf8> Function();
@@ -85,15 +88,28 @@ class LvguoCore {
   bool get isInitialized => _initialized;
 
   /// 解析热更 Core 路径（Android 支持 `<dataDir>/core_hot/liblvguo_core.so` + 2次失败自动回退基线）
-  String? _resolveHotCorePath(String dir) {
+  ///
+  /// `baselineVersion` 来自打包内置的 `assets/core_version.txt`；按 UPDATE_SPEC
+  /// 「以版本较新者为准」：热更版本不高于基线、或缺少版本记录时，清理热更文件并直接用基线。
+  String? _resolveHotCorePath(String dir, String baselineVersion) {
     if (!Platform.isAndroid) return null;
     try {
       final hotDir = Directory('$dir/core_hot');
       final hotFile = File('${hotDir.path}/liblvguo_core.so');
       final attemptFile = File('${hotDir.path}/.attempt');
+      final versionFile = File('${hotDir.path}/version.txt');
       if (!hotFile.existsSync()) return null;
       if (hotFile.lengthSync() <= 16 * 1024) {
         try { hotFile.deleteSync(); } catch (_) {}
+        try { versionFile.deleteSync(); } catch (_) {}
+        try { attemptFile.deleteSync(); } catch (_) {}
+        return null;
+      }
+      final hotVersion = versionFile.existsSync() ? versionFile.readAsStringSync().trim() : '';
+      if (!semverNewer(hotVersion, baselineVersion)) {
+        // 缺版本记录视为不可信；旧于等于基线的热更也清掉，防止旧 core 长期覆盖新包
+        try { hotFile.deleteSync(); } catch (_) {}
+        try { versionFile.deleteSync(); } catch (_) {}
         try { attemptFile.deleteSync(); } catch (_) {}
         return null;
       }
@@ -103,6 +119,7 @@ class LvguoCore {
       }
       if (attempts >= 2) {
         try { hotFile.deleteSync(); } catch (_) {}
+        try { versionFile.deleteSync(); } catch (_) {}
         try { attemptFile.deleteSync(); } catch (_) {}
         return null;
       }
@@ -184,13 +201,19 @@ class LvguoCore {
       };
     }
     dataDir = dir;
-    _resolvedLibPath = _resolveHotCorePath(dir);
+    String baselineVersion = '';
+    try {
+      baselineVersion = (await rootBundle.loadString('assets/core_version.txt')).trim();
+    } catch (_) {}
+    _resolvedLibPath = _resolveHotCorePath(dir, baselineVersion);
     loadedFromHot = _resolvedLibPath != null;
     final hostKind = Platform.isIOS ? 'ios' : 'android';
     final cfg = jsonEncode({
       'dataDir': dir,
       'hostKind': hostKind,
-      'updateMode': Platform.isAndroid ? 'default' : 'disabled',
+      // 核心热更统一交给宿主侧的 UpstreamCoreUpdater（直连上游 lvguo-core Release）执行，
+      // 这里关闭 core 内建 updater，避免两套逻辑抢同一个 core_hot 目录。
+      'updateMode': 'disabled',
       'customUpdateUrl': '',
     });
     final res = await _send('init', cfg);
@@ -204,12 +227,6 @@ class LvguoCore {
     }
     _markHotHealthy(dir);
     _initialized = true;
-    // Android 后台静默检查并暂存 Core 热更新（不阻塞冷启动，下次重启自动生效）
-    if (Platform.isAndroid) {
-      Future.delayed(const Duration(seconds: 4), () {
-        coreUpdateCheck(download: true).catchError((_) => <String, dynamic>{});
-      });
-    }
     return map;
   }
 

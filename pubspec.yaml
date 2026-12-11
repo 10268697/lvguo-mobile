@@ -17,6 +17,7 @@ dependencies:
   shared_preferences: ^2.3.2
   url_launcher: ^6.3.1
   wakelock_plus: ^1.2.8
+  crypto: ^3.0.3
   liquid_glass_widgets: ^1.26.1
 
 dev_dependencies:
@@ -28,4 +29,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/logo.png
+    - assets/core_version.txt
     - assets/emoji/

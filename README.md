@@ -8,7 +8,7 @@
 
 [![Derivative](https://img.shields.io/badge/derivative%20of-lvguo--core-16a34a?style=flat-square)](https://github.com/Amor5207/lvguo-core)
 [![Flutter](https://img.shields.io/badge/Flutter-Android%20%7C%20iOS%20%7C%20iPadOS-02569B?style=flat-square)](https://flutter.dev)
-[![Release](https://img.shields.io/github/v/release/Amor5207/lvguo-mobile?style=flat-square&color=22c55e)](https://github.com/Amor5207/lvguo-mobile/releases)
+[![Release](https://img.shields.io/github/v/release/10268697/lvguo-mobile?style=flat-square&color=22c55e)](https://github.com/10268697/lvguo-mobile/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 
 [重要说明](#重要说明请务必阅读) · [界面预览](#界面预览) · [功能特性](#功能特性) · [本地构建](#本地构建) · [开源协议](#开源协议与免责声明)
@@ -40,7 +40,7 @@
 
 ## 直接下载体验
 
-Android（`arm64-v8a`）预编译安装包已直接附在 [GitHub Releases](https://github.com/Amor5207/lvguo-mobile/releases) 中，下载安装即可使用。
+Android（`arm64-v8a`）预编译安装包已直接附在 [GitHub Releases](https://github.com/10268697/lvguo-mobile/releases) 中，下载安装即可使用。
 
 ## 功能特性
 
@@ -83,6 +83,38 @@ flutter build apk --release --target-platform android-arm64
 
 1. 从 [lvguo-core Releases](https://github.com/Amor5207/lvguo-core/releases) 下载 `lvguo-core-ios-xcframework.zip`，解压至 `ios/Frameworks/LvguoCore.xcframework`。
 2. 在 macOS 上执行 `flutter pub get && flutter build ios --release --no-codesign`。
+
+## 本 Fork 的发版与更新源
+
+> 以下内容仅适用于 `10268697/lvguo-mobile` 这个 fork，上游原作者仓库不提供这些流程。
+
+### 发版（CI 自动编译）
+
+版本号唯一来源是 `pubspec.yaml` 的 `version: <版本名>+<版本号>`，例如 `1.0.0+1`。
+
+- 打 tag 触发：`git tag v1.0.1 && git push origin v1.0.1`
+- 或在 Actions 页面手动 `Run workflow`（可临时覆盖版本名 / 版本号 / 更新说明，Release tag 自动取 `v<版本名>`）
+
+CI（[`.github/workflows/android-release.yml`](.github/workflows/android-release.yml)）会：同步上游最新 `lvguo-core` 核心 → 编译签名 `arm64-v8a` APK → 生成 `version.json` → 创建 Release。
+
+需要在仓库 `Settings → Secrets and variables → Actions` 配置（与 `lvguo-Android` 同名）：
+
+| Secret | 说明 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | keystore 文件 base64（`base64 -w0 release.keystore`） |
+| `LVGUO_KEY_ALIAS` | 密钥别名 |
+| `LVGUO_STORE_PASSWORD` | keystore 密码 |
+| `LVGUO_KEY_PASSWORD` | 密钥密码 |
+
+本地构建时若没有设置 `LVGUO_KEYSTORE` 等环境变量，会自动回退 debug 签名。
+
+### 更新源
+
+| 类型 | 来源 |
+| --- | --- |
+| App 本体更新 | 本仓库 Release 的 `version.json`（`releases/latest/download/version.json`），客户端比较 `versionCode` 判断是否有新版 |
+| Core 热更新 | 上游 `Amor5207/lvguo-core` 最新 `core-v*` Release 的 `core-manifest.json`，由宿主侧 `lib/core/core_updater.dart` 下载校验后写入 `core_hot/`，重启生效；core 内建 updater 已关闭 |
+| 发版内置 Core | CI 每次构建都会用上游最新核心覆盖 `jniLibs`（`tool/sync_upstream_core.py`），即使热更不可用也能播 |
 
 ## 开源协议与免责声明
 

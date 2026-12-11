@@ -32,9 +32,13 @@ jobs:
           set -euo pipefail
           REF="${{ inputs.core_ref }}"
           if [ -z "$REF" ]; then
-            REF="$(curl -sS -H 'Accept: application/vnd.github+json' \
-              "https://api.github.com/repos/Amor5207/lvguo-core/releases?per_page=30" \
-              | python3 -c "import sys,json;print([r['tag_name'] for r in json.load(sys.stdin) if r['tag_name'].startswith('core-v')][0])")"
+            # 用 git ls-remote 取最新 core-v* 标签，避开 GitHub API 的未认证限流
+            REF="$(git ls-remote --tags --refs https://github.com/Amor5207/lvguo-core.git 'refs/tags/core-v*' \
+              | awk '{print $2}' | sed 's#refs/tags/##' | sort -V | tail -1)"
+          fi
+          if [ -z "$REF" ]; then
+            echo "::error::无法确定 lvguo-core 版本，请手动填写 core_ref"
+            exit 1
           fi
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
           echo "使用 lvguo-core ref: $REF"

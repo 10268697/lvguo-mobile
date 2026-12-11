@@ -106,6 +106,50 @@ jobs:
           channel: stable
           cache: true
 
+      # Flutter SDK 内嵌的 packages/flutter_tools/gradle 是独立构建，它自己的 settings 写死
+      # google()/mavenCentral()，仓库里的 settings.gradle.kts 管不到它；用 init 脚本给它也补镜像，
+      # 绕开 repo.maven.apache.org 对共享 Runner 的 429 限流。
+      - name: 配置 Gradle 镜像（含 Flutter 内嵌构建）
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/zz-ci-mirrors.gradle" <<'GRADLE'
+          def mirrors = [
+              'https://maven-central.storage-download.googleapis.com/maven2',
+              'https://maven.aliyun.com/repository/public',
+              'https://maven.aliyun.com/repository/gradle-plugin',
+              'https://maven.aliyun.com/repository/google',
+          ]
+
+          def addMirrors = { repos ->
+              mirrors.each { u ->
+                  try {
+                      repos.maven { m ->
+                          m.name = 'mirror-' + Math.abs(u.hashCode())
+                          m.url = u
+                      }
+                  } catch (Throwable ignored) {
+                  }
+              }
+          }
+
+          settingsEvaluated { settings ->
+              try {
+                  def repos = settings.pluginManagement.repositories
+                  // 列表为空时 Gradle 会隐式使用插件门户，显式补上，避免被镜像顶掉
+                  if (repos.isEmpty()) {
+                      repos.gradlePluginPortal()
+                  }
+                  addMirrors(repos)
+              } catch (Throwable ignored) {
+              }
+              try {
+                  addMirrors(settings.dependencyResolutionManagement.repositories)
+              } catch (Throwable ignored) {
+              }
+          }
+          GRADLE
+          echo "已写入 $HOME/.gradle/init.d/zz-ci-mirrors.gradle"
+
       # 首次构建要拉 AGP 9 / Kotlin / AndroidX 全套依赖，缓存后发版会快很多
       - name: 缓存 Gradle 依赖
         uses: actions/cache@v4
@@ -144,8 +188,8 @@ jobs:
           set -euo pipefail
           flutter pub get
           ok=0
-          for i in 1 2 3; do
-            echo "=== 构建尝试 $i/3 ==="
+          for i in 1 2 3 4 5; do
+            echo "=== 构建尝试 $i/5 ==="
             if flutter build apk --release \
               --target-platform android-arm64 \
               --build-name "${{ steps.ver.outputs.name }}" \
@@ -153,8 +197,8 @@ jobs:
               ok=1
               break
             fi
-            echo "::warning::第 $i 次构建失败，常见原因是 Maven Central 对共享 Runner 限流（HTTP 429），30 秒后重试"
-            sleep 30
+            echo "::warning::第 $i 次构建失败，常见原因是 Maven Central 对共享 Runner 限流（HTTP 429），60 秒后重试"
+            sleep 60
           done
           if [ "$ok" != "1" ]; then
             echo "::error::连续 3 次构建失败，请查看上方日志"

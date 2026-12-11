@@ -23,7 +23,7 @@ class ShellPage extends StatefulWidget {
   State<ShellPage> createState() => _ShellPageState();
 }
 
-class _ShellPageState extends State<ShellPage> {
+class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   int _index = 0;
   final Set<int> _visited = {0};
   final ValueNotifier<Brightness> _barBrightness = ValueNotifier(Brightness.light);
@@ -70,6 +70,7 @@ class _ShellPageState extends State<ShellPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     AppState.instance.addListener(_onAppStateChanged);
     _refreshNavMode();
     _scheduleBackgroundPreload();
@@ -189,9 +190,19 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     AppState.instance.removeListener(_onAppStateChanged);
     _barBrightness.dispose();
     super.dispose();
+  }
+
+  /// 系统里切换导航方式（三键 ↔ 手势）、旋转、折叠屏展开都会改变 insets。
+  /// 部分 ROM 不一定会让 MediaQuery 及时重建，这里强制重排并重读导航模式。
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    setState(() {});
+    _refreshNavMode();
   }
 
   /// 设置页改「底部适配」后立刻按新值重排，不用重启
@@ -357,19 +368,27 @@ class _ShellPageState extends State<ShellPage> {
     final activeColor = isFeedDark ? const Color(0xFFA6E86A) : c.accentText;
     final inactiveColor = darkBar ? Colors.white.withValues(alpha: 0.78) : c.t2;
     // 系统底部安全区判定。
-    // 实测 K90 Max：全面屏 / 全面屏+手势条 / 导航按键三种模式下，系统上报的底部
-    // 安全区**都是约 48dp**，所以「inset 多大」根本无法区分导航方式 —— 只看数值会把
-    // 全面屏也当成导航栏，凭空抬起一截。
-    // 改用系统手势区高度：手势导航时 WindowInsets.systemGestures 有高度（约 24dp），
-    // 三键 / 双键导航时为 0；navigation_mode == 2 作为补充信号。
-    // - 手势导航：胶囊贴底，手势条由系统浮层叠在最上层（与国内主流一致）
-    // - 三键 / 双键：按上报高度整体上抬，5 个 Tab 落在导航键之上
+    // 实测 K90 Max 三组读数（上报安全区 / 系统手势区 / navigation_mode）：
+    //   全面屏 0 / 0 / 2    全面屏+手势条 18 / 20 / 2    导航按键 43 / 47 / 0
+    // 关键：导航按键模式下手势区也有值（47），所以「手势区有高度就算手势」会把三键机
+    // 误判成手势机、导致底部条贴底压住导航键。这台机器 navigation_mode 是可靠的
+    // （2=手势，0=导航键），以它为主判据；拿不到模式时才退回安全区数值。
     final rawBottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    final gestureBottomInset = MediaQuery.systemGestureInsetsOf(context).bottom;
-    // 手动指定优先（-1 自动）：个别 ROM 三种导航模式上报完全一样，自动识别不可靠时由用户定
+    // 手动指定优先（-1 自动）：个别 ROM 自动识别不准时由用户定，设置会持久化
     final int manual = AppState.instance.navAdaptMode;
-    final bool gestureNav = manual == 1 ||
-        (manual != 0 && (gestureBottomInset >= 16 || _navMode == 2));
+    final bool gestureNav;
+    if (manual == 1) {
+      gestureNav = true;
+    } else if (manual == 0) {
+      gestureNav = false;
+    } else if (_navMode == 2) {
+      gestureNav = true;
+    } else if (_navMode == 0 || _navMode == 1) {
+      gestureNav = false;
+    } else {
+      // 读不到导航模式：手势区的 inset 一般不超过 32dp，导航栏至少 40dp
+      gestureNav = rawBottomInset < 40;
+    }
     final double systemBottomInset = gestureNav ? 0 : rawBottomInset;
     // 导航栏区的底色：与 Scaffold 背景一致，保证铺底和页面是同一个色。
     final barBase = isFeedDark ? Colors.black : c.bg;

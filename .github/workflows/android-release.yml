@@ -158,6 +158,26 @@ jobs:
               } catch (Throwable ignored) {
               }
           }
+
+          // 项目级 buildscript classpath：Flutter 插件模板（package_info_plus 等）在各自的
+          // build.gradle 里写 buildscript { repositories { google(); mavenCentral() } }，
+          // 同样会被 Maven Central 的 429 挡掉。init 阶段先把镜像插进去，
+          // 插件脚本随后追加的官方源就只能排在镜像后面。
+          allprojects {
+              buildscript {
+                  repositories {
+                      mirrors.each { u ->
+                          try {
+                              maven { m ->
+                                  m.name = 'bs-mirror-' + Math.abs(u.hashCode())
+                                  m.url = u
+                              }
+                          } catch (Throwable ignored) {
+                          }
+                      }
+                  }
+              }
+          }
           GRADLE
           echo "已写入 $HOME/.gradle/init.d/zz-ci-mirrors.gradle"
 

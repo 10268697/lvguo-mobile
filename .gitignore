@@ -56,6 +56,3 @@ dist/
 tmp_shots/
 *.hprof
 scripts/
-
-# 模拟器调试用的 x86_64 核心（由 tool/ 脚本或 CI 生成，不入库）
-android/app/src/main/jniLibs/x86_64/

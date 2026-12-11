@@ -94,8 +94,6 @@ class LvguoCore {
   /// 「以版本较新者为准」：热更版本不高于基线、或缺少版本记录时，清理热更文件并直接用基线。
   String? _resolveHotCorePath(String dir, String baselineVersion) {
     if (!Platform.isAndroid) return null;
-    // 上游只发布 arm64 产物；x86_64 调试包不加载热更核心，避免 ABI 不匹配崩溃
-    if (Abi.current() != Abi.androidArm64) return null;
     try {
       final hotDir = Directory('$dir/core_hot');
       final hotFile = File('${hotDir.path}/liblvguo_core.so');

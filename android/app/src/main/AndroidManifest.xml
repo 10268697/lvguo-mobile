@@ -35,14 +35,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-        <!-- 渲染后端开关：Flutter 只读应用级 meta-data，放 activity 里无效。
-             发版恒为 true（Impeller），仅模拟器调试包用 -PlvguoImpeller=false 回退 Skia -->
-        <meta-data
-            android:name="io.flutter.embedding.android.EnableImpeller"
-            android:value="${impellerEnabled}" />
-        <meta-data
-            android:name="io.flutter.embedding.android.EnableSurfaceControl"
-            android:value="${surfaceControlEnabled}" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

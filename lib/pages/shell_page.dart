@@ -330,11 +330,16 @@ class _ShellPageState extends State<ShellPage> {
     // 手机端：Impeller 真机启用 liquid_glass_widgets 原生 GlassQuality.premium（光学折射 + 镜面高光 + 果冻指示器）
     final activeColor = isFeedDark ? const Color(0xFFA6E86A) : c.accentText;
     final inactiveColor = darkBar ? Colors.white.withValues(alpha: 0.78) : c.t2;
+    // 三键虚拟导航（或手势条）的系统栏高度：GlassTabBar 自身不处理安全区，
+    // 这里必须把浮层抬起来，否则 5 个 Tab 会和系统导航键叠在一起。
+    final systemBottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: darkBar ? Brightness.light : Brightness.dark,
       statusBarBrightness: darkBar ? Brightness.dark : Brightness.light,
-      systemNavigationBarColor: Colors.transparent,
+      // 有系统导航栏时用页面底色铺底，避免玻璃条下方的导航区露出滚动内容
+      systemNavigationBarColor:
+          systemBottomInset > 0 ? (isFeedDark ? Colors.black : c.bg) : Colors.transparent,
       systemNavigationBarIconBrightness: darkBar ? Brightness.light : Brightness.dark,
     );
 
@@ -355,7 +360,7 @@ class _ShellPageState extends State<ShellPage> {
             Positioned(
               left: 0,
               right: 0,
-              bottom: 0,
+              bottom: systemBottomInset,
               child: RepaintBoundary(
                 child: lgw.GlassTabBar.bottom(
                   tabs: List.generate(_tabs.length, (i) {

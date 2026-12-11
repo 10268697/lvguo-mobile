@@ -75,6 +75,27 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "版本：$NAME ($CODE)  tag=$TAG"
 
+      - name: 从 CHANGELOG 提取更新说明
+        if: ${{ inputs.notes == '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ steps.ver.outputs.name }}"
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="$VER" '
+              $0 ~ "^## v?" ver "([^0-9]|$)" { flag = 1; next }
+              flag && /^## / { exit }
+              flag { print }
+            ' CHANGELOG.md > changelog-section.md
+          fi
+          if [ -s changelog-section.md ]; then
+            cp changelog-section.md release-notes.md
+            echo "已使用 CHANGELOG.md 中 $VER 的更新说明"
+            head -5 release-notes.md
+          else
+            echo "CHANGELOG.md 中未找到 $VER，沿用自动生成的说明"
+          fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -150,6 +171,20 @@ jobs:
           APKSIGNER="$(ls "$SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -1)"
           "$APKSIGNER" verify --verbose "out/${{ steps.ver.outputs.apk }}"
 
+      - name: 生成 App 内更新提示（纯文本）
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 弹窗里是纯 Text 渲染，不认 Markdown，这里把标题/列表符号拍平成纯文本
+          if [ -f release-notes.md ]; then
+            sed -e 's/^[[:space:]]*###\?[[:space:]]*//' -e 's/^- /• /' -e 's/`//g' release-notes.md \
+              | awk 'NF { print }' | head -40 > app-notes.txt
+          fi
+          if [ ! -s app-notes.txt ]; then
+            echo "绿果移动版新版本" > app-notes.txt
+          fi
+          cat app-notes.txt
+
       - name: 生成 version.json
         run: |
           set -euo pipefail
@@ -157,7 +192,7 @@ jobs:
             --apk "out/${{ steps.ver.outputs.apk }}" \
             --version-name "${{ steps.ver.outputs.name }}" \
             --version-code "${{ steps.ver.outputs.code }}" \
-            --notes "$(cat release-notes.md)" \
+            --notes "$(cat app-notes.txt)" \
             --url "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/${{ steps.ver.outputs.apk }}" \
             --out out/version.json
           cat out/version.json

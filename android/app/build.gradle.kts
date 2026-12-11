@@ -45,6 +45,13 @@ android {
             abiFilters.clear()
             abiFilters += targetAbi
         }
+
+        // 渲染后端：默认 Impeller（发版保持现状）；模拟器包可传 -PlvguoImpeller=false 回退 Skia
+        val impellerEnabled =
+            (project.findProperty("lvguoImpeller") as String?)?.trim()?.lowercase() != "false"
+        manifestPlaceholders["impellerEnabled"] = if (impellerEnabled) "true" else "false"
+        // SurfaceControl 只在模拟器包关掉，发版保持默认（开启）
+        manifestPlaceholders["surfaceControlEnabled"] = if (isEmulatorBuild) "false" else "true"
         if (isEmulatorBuild) {
             // 模拟器包独立包名，可与正式版共存，也避免被误当成发版产物
             applicationIdSuffix = ".x86"

@@ -125,6 +125,8 @@ jobs:
         env:
           # 模拟器包：切到 x86_64 单架构，gradle 会自动加 .x86 包名后缀并改用 debug 签名
           ORG_GRADLE_PROJECT_lvguoAbi: x86_64
+          # 雷电等模拟器的 GL 直通在 Impeller 下会 0 帧且阻塞截图，先回退 Skia
+          ORG_GRADLE_PROJECT_lvguoImpeller: 'false'
         run: |
           set -euo pipefail
           flutter pub get

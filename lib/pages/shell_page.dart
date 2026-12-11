@@ -5,7 +5,6 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import '../core/app_state.dart';
 import '../core/format.dart';
 import '../core/lvguo_core.dart';
-import '../core/native_bridge.dart';
 import '../core/theme.dart';
 import '../core/update_service.dart';
 import '../widgets/glass.dart';
@@ -23,22 +22,11 @@ class ShellPage extends StatefulWidget {
   State<ShellPage> createState() => _ShellPageState();
 }
 
-class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
+class _ShellPageState extends State<ShellPage> {
   int _index = 0;
   final Set<int> _visited = {0};
   final ValueNotifier<Brightness> _barBrightness = ValueNotifier(Brightness.light);
   DateTime? _lastBackPressAt;
-
-  // 系统导航模式：0 三键 / 1 双键 / 2 手势 / -1 未知。
-  // 手势模式下部分 ROM 仍会上报导航栏高度，仅靠 inset 数值会让底部条白白抬起 48dp。
-  int _navMode = -1;
-  double _lastBottomPadding = -1;
-
-  Future<void> _refreshNavMode() async {
-    final mode = await NativeBridge.getNavigationMode();
-    if (!mounted || mode == _navMode) return;
-    setState(() => _navMode = mode);
-  }
 
   void _handleRootBack() {
     if (_index != 0) {
@@ -70,9 +58,6 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    AppState.instance.addListener(_onAppStateChanged);
-    _refreshNavMode();
     _scheduleBackgroundPreload();
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) UpdateService.instance.checkOnLaunch(context);
@@ -180,34 +165,12 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _syncBarBrightness();
-    // 用户在系统设置里切换导航方式后，inset 会变，此时重新读一次导航模式
-    final bottom = MediaQuery.viewPaddingOf(context).bottom;
-    if ((bottom - _lastBottomPadding).abs() > 1) {
-      _lastBottomPadding = bottom;
-      _refreshNavMode();
-    }
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    AppState.instance.removeListener(_onAppStateChanged);
     _barBrightness.dispose();
     super.dispose();
-  }
-
-  /// 系统里切换导航方式（三键 ↔ 手势）、旋转、折叠屏展开都会改变 insets。
-  /// 部分 ROM 不一定会让 MediaQuery 及时重建，这里强制重排并重读导航模式。
-  @override
-  void didChangeMetrics() {
-    if (!mounted) return;
-    setState(() {});
-    _refreshNavMode();
-  }
-
-  /// 设置页改「底部适配」后立刻按新值重排，不用重启
-  void _onAppStateChanged() {
-    if (mounted) setState(() {});
   }
 
   void _syncBarBrightness() {
@@ -367,29 +330,10 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     // 手机端：Impeller 真机启用 liquid_glass_widgets 原生 GlassQuality.premium（光学折射 + 镜面高光 + 果冻指示器）
     final activeColor = isFeedDark ? const Color(0xFFA6E86A) : c.accentText;
     final inactiveColor = darkBar ? Colors.white.withValues(alpha: 0.78) : c.t2;
-    // 系统底部安全区判定。
-    // 实测 K90 Max 三组读数（上报安全区 / 系统手势区 / navigation_mode）：
-    //   全面屏 0 / 0 / 2    全面屏+手势条 18 / 20 / 2    导航按键 43 / 47 / 0
-    // 关键：导航按键模式下手势区也有值（47），所以「手势区有高度就算手势」会把三键机
-    // 误判成手势机、导致底部条贴底压住导航键。这台机器 navigation_mode 是可靠的
-    // （2=手势，0=导航键），以它为主判据；拿不到模式时才退回安全区数值。
-    final rawBottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    // 手动指定优先（-1 自动）：个别 ROM 自动识别不准时由用户定，设置会持久化
-    final int manual = AppState.instance.navAdaptMode;
-    final bool gestureNav;
-    if (manual == 1) {
-      gestureNav = true;
-    } else if (manual == 0) {
-      gestureNav = false;
-    } else if (_navMode == 2) {
-      gestureNav = true;
-    } else if (_navMode == 0 || _navMode == 1) {
-      gestureNav = false;
-    } else {
-      // 读不到导航模式：手势区的 inset 一般不超过 32dp，导航栏至少 40dp
-      gestureNav = rawBottomInset < 40;
-    }
-    final double systemBottomInset = gestureNav ? 0 : rawBottomInset;
+    // 系统底部安全区：GlassTabBar 自身不处理安全区，这里按系统上报值处理，不做阈值推断。
+    // - 三键 / 双键导航栏上报 42~48dp，胶囊整体上抬，5 个 Tab 落在导航键之上
+    // - 全面屏手势模式系统上报 0，胶囊贴底，底部不会多出空白
+    final systemBottomInset = MediaQuery.viewPaddingOf(context).bottom;
     // 导航栏区的底色：与 Scaffold 背景一致，保证铺底和页面是同一个色。
     final barBase = isFeedDark ? Colors.black : c.bg;
     final overlayStyle = SystemUiOverlayStyle(
@@ -420,37 +364,32 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
         body: Stack(
           children: [
             body,
-            // 导航栏区铺底 + 胶囊下沿过渡。
-            // ① 导航键所在的那一条用纯页面底色铺满：内容滚到这里就停住，不再露出被切断的半行字，
-            //    同时替代在 Android 15+ 已被系统忽略的 setNavigationBarColor；
-            // ② 胶囊底边往上 16dp 做一道「底色 → 透明」的淡出，只在胶囊左右的窄条里可见，
-            //    避免玻璃条与下方色块之间出现生硬的水平切边。
-            if (systemBottomInset > 0) ...[
+            // 导航栏区铺底 + 胶囊下沿渐隐。
+            // 一层做两件事：① 替代在 Android 15+ 已失效的系统栏配色，把导航区真正铺成页面底色；
+            // ② 让滚到底的内容在悬浮胶囊下方自然淡出，而不是被胶囊切断成一截。
+            if (systemBottomInset > 0)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: systemBottomInset,
-                child: IgnorePointer(child: ColoredBox(color: barBase)),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: systemBottomInset,
-                height: 16,
+                height: systemBottomInset + 20,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [barBase, barBase.withValues(alpha: 0)],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          barBase.withValues(alpha: 0),
+                          barBase.withValues(alpha: 0.55),
+                          barBase,
+                        ],
+                        stops: const [0.0, 0.32, 0.75],
                       ),
                     ),
                   ),
                 ),
               ),
-            ],
             Positioned(
               left: 0,
               right: 0,

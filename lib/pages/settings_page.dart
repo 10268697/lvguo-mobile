@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../core/app_state.dart';
 import '../core/core_fallback_updater.dart';
 import '../core/lvguo_core.dart';
-import '../core/native_bridge.dart';
 import '../core/theme.dart';
 import '../core/update_service.dart';
 import '../widgets/glass.dart';
@@ -128,17 +127,6 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   bool _expandSleep = false;
   bool _expandDanmaku = true;
-  // 系统导航模式：0 三键 / 1 双键或全面屏 / 2 手势 / -1 未知。
-  // 底部导航适配要靠它和手势区高度联合判断，这里读一次用于「底部适配诊断」行。
-  int _navMode = -1;
-
-  @override
-  void initState() {
-    super.initState();
-    NativeBridge.getNavigationMode().then((m) {
-      if (mounted && m != _navMode) setState(() => _navMode = m);
-    });
-  }
 
   Future<void> _pickMinute(
     BuildContext context, {
@@ -486,30 +474,6 @@ class _SettingsPageState extends State<SettingsPage> {
                           title: '检查更新',
                           value: 'v${UpdateService.instance.appVersionName}',
                           onTap: () => _checkAppUpdate(context),
-                        ),
-                        _divider(c),
-                        // 自动识别依赖系统手势区高度，个别 ROM 三种导航模式上报值完全一样，
-                        // 这时由用户手动选一次即可（设置会持久化）
-                        _miniSegRow(
-                          c,
-                          label: '底部',
-                          options: const ['自动', '手势', '导航键'],
-                          selected: s.navAdaptMode == -1 ? 0 : (s.navAdaptMode == 1 ? 1 : 2),
-                          onSelected: (i) => s.setNavAdaptMode(i == 0 ? -1 : (i == 1 ? 1 : 0)),
-                        ),
-                        _divider(c),
-                        // 只读诊断行：按「上报安全区 / 系统手势区 / 导航模式」三项数值
-                        // 就能判断当前机型走的是哪条分支（切换系统导航方式后再进来会变）。
-                        _choiceRow(
-                          c,
-                          icon: CupertinoIcons.device_phone_portrait,
-                          iconTint: const Color(0xFF8A8F98),
-                          title: '底部适配诊断',
-                          value:
-                              '${MediaQuery.viewPaddingOf(context).bottom.toStringAsFixed(0)} / '
-                              '${MediaQuery.systemGestureInsetsOf(context).bottom.toStringAsFixed(0)} / '
-                              '$_navMode',
-                          showChevron: false,
                         ),
                       ]),
 

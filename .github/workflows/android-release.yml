@@ -163,18 +163,25 @@ jobs:
           // build.gradle 里写 buildscript { repositories { google(); mavenCentral() } }，
           // 同样会被 Maven Central 的 429 挡掉。init 阶段先把镜像插进去，
           // 插件脚本随后追加的官方源就只能排在镜像后面。
-          allprojects {
-              buildscript {
-                  repositories {
-                      mirrors.each { u ->
-                          try {
-                              maven { m ->
-                                  m.name = 'bs-mirror-' + Math.abs(u.hashCode())
-                                  m.url = u
-                              }
-                          } catch (Throwable ignored) {
+          //
+          // 另外 Flutter 的引擎产物（io.flutter:flutter_embedding_release 等）只存在于
+          // Flutter 的 engine 仓库，Maven Central 上没有。插件项目若没被 Flutter 注入该仓库，
+          // Gradle 会退到 Central 去试，同样吃到 429（:jni 就是这么挂的），这里统一补上。
+          def engineRepo = 'https://storage.googleapis.com/download.flutter.io'
+
+          allprojects { p ->
+              [ { p.buildscript.repositories }, { p.repositories } ].each { getter ->
+                  try {
+                      def repos = getter()
+                      try {
+                          repos.maven { m ->
+                              m.name = 'flutter-engine'
+                              m.url = engineRepo
                           }
+                      } catch (Throwable ignored) {
                       }
+                      addMirrors(repos)
+                  } catch (Throwable ignored) {
                   }
               }
           }

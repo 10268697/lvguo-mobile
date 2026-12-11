@@ -111,6 +111,17 @@ jobs:
       # 绕开 repo.maven.apache.org 对共享 Runner 的 429 限流。
       - name: 配置 Gradle 镜像（含 Flutter 内嵌构建）
         run: |
+          set -euo pipefail
+          # ① Flutter SDK 内嵌的 gradle 工程（packages/flutter_tools/gradle）是独立构建，
+          #    它的 settings.gradle.kts 里没有 pluginManagement 块，插件走的是 Gradle 隐式
+          #    插件门户，而该门户会 302 到 repo.maven.apache.org，被 429 挡掉后整个构建在
+          #    配置阶段就失败。仓库级镜像配置管不到它，只能直接给这个文件打补丁。
+          FR="${FLUTTER_ROOT:-}"
+          if [ -z "$FR" ]; then
+            FR="$(cd "$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")" && pwd)"
+          fi
+          python3 tool/patch_flutter_gradle_mirrors.py --flutter-root "$FR"
+          # ② 再写一份 init 脚本兜底，覆盖其它 included build 与 buildscript classpath
           mkdir -p "$HOME/.gradle/init.d"
           cat > "$HOME/.gradle/init.d/zz-ci-mirrors.gradle" <<'GRADLE'
           def mirrors = [

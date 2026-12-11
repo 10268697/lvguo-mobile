@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../core/app_state.dart';
+import '../core/core_fallback_updater.dart';
 import '../core/lvguo_core.dart';
 import '../core/theme.dart';
 import '../core/update_service.dart';
@@ -1011,31 +1012,50 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _checkCoreUpdate(BuildContext context) async {
     showLvguoToast(context, '正在检查核心引擎更新...');
+    final core = LvguoCore.instance;
+    var stagedVersion = '';
+    var officialOk = false;
     try {
-      final res = await LvguoCore.instance.coreUpdateCheck(download: true);
-      if (!context.mounted) return;
-      final staged = (res['stagedVersion'] ?? res['latestVersion'] ?? '').toString().trim();
-      final state = (res['state'] ?? '').toString().toLowerCase();
-      final updated = res['updated'] == true ||
-          res['staged'] == true ||
-          state == 'staged' ||
-          state == 'ready' ||
-          (staged.isNotEmpty && staged != LvguoCore.instance.coreVersion);
-      if (updated && staged.isNotEmpty) {
+      final res = await core.coreUpdateCheck(download: true);
+      officialOk = true;
+      stagedVersion = (res['stagedVersion'] ?? res['latestVersion'] ?? '').toString().trim();
+      final updated = res['stagedExists'] == true && stagedVersion.isNotEmpty && stagedVersion != core.coreVersion;
+      if (updated) {
+        if (!context.mounted) return;
         await showGlassDialog<bool>(
           context: context,
           title: '核心引擎已更新',
-          content: '已下载 LvguoCore $staged，重启应用后生效。',
+          content: '已通过官方通道下载 LvguoCore $stagedVersion，重启应用后生效。',
           confirmText: '知道了',
           cancelText: '稍后',
         );
-      } else {
-        showLvguoToast(context, '核心引擎已是最新版本');
+        return;
       }
-    } catch (e) {
-      if (context.mounted) {
-        showLvguoToast(context, '检查核心更新失败：${e.toString().replaceFirst('Exception: ', '')}');
-      }
+    } catch (_) {}
+
+    // 官方通道没有更新的核心（或不可达）→ 兜底查上游 GitHub Release
+    final fb = await CoreFallbackUpdater.instance.checkAndStage(
+      dataDir: core.dataDir,
+      currentVersion: core.coreVersion,
+      stagedVersion: stagedVersion,
+    );
+    if (!context.mounted) return;
+    if (fb.staged) {
+      await showGlassDialog<bool>(
+        context: context,
+        title: '核心引擎已更新',
+        content: '官方通道暂无新版本，已从上游 ${fb.tag} 下载 LvguoCore ${fb.version}，重启应用后生效。',
+        confirmText: '知道了',
+        cancelText: '稍后',
+      );
+    } else if (fb.hasUpdate) {
+      showLvguoToast(context, '发现上游核心 ${fb.version}，请稍后重试');
+    } else if (fb.checked) {
+      showLvguoToast(context, '核心引擎已是最新版本（v${core.coreVersion}）');
+    } else if (!officialOk) {
+      showLvguoToast(context, '检查失败：${fb.error ?? '官方通道与上游均不可用'}');
+    } else {
+      showLvguoToast(context, '官方通道暂无更新，上游检查失败：${fb.error ?? '未知错误'}');
     }
   }
 

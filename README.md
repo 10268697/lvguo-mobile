@@ -114,13 +114,20 @@ CI（[`.github/workflows/android-release.yml`](.github/workflows/android-release
 | 类型 | 来源 |
 | --- | --- |
 | App 本体更新 | 本仓库 Release 的 `version.json`（`releases/latest/download/version.json`），客户端比较 `versionCode` 判断是否有新版 |
-| Core 热更新 | 官方通道 `https://update.pengfei.ink/api/v1/core/check?target=android-arm64-v8a&version=<当前版本>&abiVersion=1`，由 core 内建 updater 负责下载落 `core_hot/`，重启生效 |
+| Core 热更新 | 主通道：官方 `https://update.pengfei.ink/api/v1/core/check?target=android-arm64-v8a&version=<当前版本>&abiVersion=1`，由 core 内建 updater 下载落 `core_hot/`；兜底通道：`lib/core/core_fallback_updater.dart` 查上游 `Amor5207/lvguo-core` 最新 `core-v*` Release 的 `core-manifest.json`，校验 sha256/ELF 后落同一目录。两条通道都是重启生效 |
 | 发版内置 Core | CI 每次构建都会用上游最新 `core-v*` 核心覆盖 `jniLibs`（`tool/sync_upstream_core.py`），因此 APK 自带的一定不旧于官方通道；即使热更不可用也能播 |
 
 关于 core 通道需要知道的两点：
 
 1. 上游 `hosts/android-tv` 与手机端**共用同一个 `target`（`android-arm64-v8a`）和同一份清单**，即 TV 端与手机端走的是同一个 `core/check` 接口，发布也只需发一次。
 2. 官方通道由作者服务端发布，`core-v*` 上 GitHub Release 后**不保证立刻**同步到 `update.pengfei.ink`（当前 GitHub 已发 1.2.4，通道仍是 1.2.3）。所以本 fork 的策略是：**发版时自行把上游最新核心打进 APK**，官方通道只作为“不换包也能吃到后续小版本”的兜底。
+
+兜底逻辑的取舍：
+
+- core 内建 updater 固定 `redirect(Policy::none())`，**无法跟随 GitHub Release 的 302 跳转**，所以 GitHub 兜底只能由宿主侧 Dart 实现。
+- 触发条件：官方通道返回“无更新”或检查异常时才会走 GitHub；官方已暂存了更新则直接跳过，避免两条通道互抢 `core_hot`。
+- 判定条件：只有上游版本 **严格新于** 当前生效版本、且不旧于官方已暂存版本时才下载；`core_hot/` 里已存在无版本记录的核心时（视为官方暂存）不覆盖。
+- 写入前校验 size、sha256 与 ELF 魔数，写完才落 `version.txt`，启动时按 `version.txt` 与包内基线版本比较，只有更新的才加载。
 
 ## 开源协议与免责声明
 

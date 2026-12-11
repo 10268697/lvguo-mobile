@@ -7,6 +7,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import 'core_fallback_updater.dart';
 import 'semver.dart';
 
 typedef _LvguoCoreVersionNative = Pointer<Utf8> Function();
@@ -230,11 +231,31 @@ class LvguoCore {
     _initialized = true;
     // Android 后台静默检查并暂存 Core 热更新（不阻塞冷启动，下次重启自动生效）
     if (Platform.isAndroid) {
-      Future.delayed(const Duration(seconds: 4), () {
-        coreUpdateCheck(download: true).catchError((_) => <String, dynamic>{});
-      });
+      Future.delayed(const Duration(seconds: 4), () => _checkCoreUpdateOnLaunch(dir));
     }
     return map;
+  }
+
+  /// 启动后静默检查核心更新：官方通道（update.pengfei.ink）优先，
+  /// 官方没有更新的核心或检查失败时，回退到上游 GitHub Release 兜底。
+  Future<void> _checkCoreUpdateOnLaunch(String dir) async {
+    var officialStaged = false;
+    var stagedVersion = '';
+    try {
+      final res = await coreUpdateCheck(download: true);
+      stagedVersion = (res['stagedVersion'] ?? '').toString().trim();
+      officialStaged = res['stagedExists'] == true &&
+          stagedVersion.isNotEmpty &&
+          semverNewer(stagedVersion, coreVersion);
+    } catch (_) {}
+    if (officialStaged) return;
+    try {
+      await CoreFallbackUpdater.instance.checkAndStage(
+        dataDir: dir,
+        currentVersion: coreVersion,
+        stagedVersion: stagedVersion,
+      );
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>> coreUpdateStatus() async {

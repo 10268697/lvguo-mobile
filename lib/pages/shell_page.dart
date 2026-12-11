@@ -349,16 +349,16 @@ class _ShellPageState extends State<ShellPage> {
     // 手机端：Impeller 真机启用 liquid_glass_widgets 原生 GlassQuality.premium（光学折射 + 镜面高光 + 果冻指示器）
     final activeColor = isFeedDark ? const Color(0xFFA6E86A) : c.accentText;
     final inactiveColor = darkBar ? Colors.white.withValues(alpha: 0.78) : c.t2;
-    // 系统底部安全区：先看导航模式，再看 inset。
-    // - 三键 / 双键（0 / 1）：系统上报 42~48dp，胶囊整体上抬，5 个 Tab 落在导航键之上
-    // - 全面屏手势（2）：胶囊贴底。手势条是系统浮层不占布局，且部分 ROM 在手势模式下
-    //   仍会上报导航栏高度，若照着上抬就会在底部多出一块空白
-    // - 读不到模式（-1）：退回 inset 数值，≥32dp 视为导航栏
+    // 系统底部安全区：只给「真正的导航栏」让位，判据以 inset 数值为主。
+    // - 三键 / 双键导航栏：inset 至少 40dp，胶囊整体上抬，5 个 Tab 落在导航键之上
+    // - 全面屏手势（显示或隐藏手势条）：inset 是 0~32dp 的手势区高度，胶囊贴底，
+    //   手势条由系统浮层叠在最上层，与国内主流一致
+    // - 部分国产 ROM 的 navigation_mode 枚举与 AOSP 不同（1 可能是全面屏而非双键，
+    //   实测该机全面屏模式上报 24dp），所以不能按枚举字面判断，mode 只用来兜住
+    //   「三键但 inset 上报偏低」的情况
     final rawBottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    final bool gestureNav = _navMode == 2;
-    final double systemBottomInset = gestureNav
-        ? 0
-        : (_navMode == 0 || _navMode == 1 ? rawBottomInset : (rawBottomInset >= 32 ? rawBottomInset : 0));
+    final bool hasSystemNavBar = rawBottomInset >= 40 || _navMode == 0;
+    final double systemBottomInset = hasSystemNavBar ? rawBottomInset : 0;
     // 导航栏区的底色：与 Scaffold 背景一致，保证铺底和页面是同一个色。
     final barBase = isFeedDark ? Colors.black : c.bg;
     final overlayStyle = SystemUiOverlayStyle(
@@ -389,32 +389,37 @@ class _ShellPageState extends State<ShellPage> {
         body: Stack(
           children: [
             body,
-            // 导航栏区铺底 + 胶囊下沿渐隐。
-            // 一层做两件事：① 替代在 Android 15+ 已失效的系统栏配色，把导航区真正铺成页面底色；
-            // ② 让滚到底的内容在悬浮胶囊下方自然淡出，而不是被胶囊切断成一截。
-            if (systemBottomInset > 0)
+            // 导航栏区铺底 + 胶囊下沿过渡。
+            // ① 导航键所在的那一条用纯页面底色铺满：内容滚到这里就停住，不再露出被切断的半行字，
+            //    同时替代在 Android 15+ 已被系统忽略的 setNavigationBarColor；
+            // ② 胶囊底边往上 16dp 做一道「底色 → 透明」的淡出，只在胶囊左右的窄条里可见，
+            //    避免玻璃条与下方色块之间出现生硬的水平切边。
+            if (systemBottomInset > 0) ...[
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: systemBottomInset + 32,
+                height: systemBottomInset,
+                child: IgnorePointer(child: ColoredBox(color: barBase)),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: systemBottomInset,
+                height: 16,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          barBase.withValues(alpha: 0),
-                          barBase.withValues(alpha: 0.75),
-                          barBase,
-                        ],
-                        stops: const [0.0, 0.20, 0.58],
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [barBase, barBase.withValues(alpha: 0)],
                       ),
                     ),
                   ),
                 ),
               ),
+            ],
             Positioned(
               left: 0,
               right: 0,

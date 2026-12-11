@@ -67,8 +67,9 @@ Flutter UI（Android 手机 / 平板 · iOS / iPadOS）
 
 从 [lvguo-core Releases](https://github.com/Amor5207/lvguo-core/releases) 下载对应版本的原生核心动态库：
 
-- Android 64 位：`lvguo-core-android-arm64-v8a.so` → `android/app/src/main/jniLibs/arm64-v8a/liblvguo_core.so`
-- Android 32 位：`lvguo-core-android-armeabi-v7a.so` → `android/app/src/main/jniLibs/armeabi-v7a/liblvguo_core.so`
+- Android 64 位（唯一支持架构）：`lvguo-core-android-arm64-v8a.so` → `android/app/src/main/jniLibs/arm64-v8a/liblvguo_core.so`
+
+> 本 fork 只发布 `arm64-v8a`（v8a）单架构，不再保留 `armeabi-v7a`，`build.gradle.kts` 已用 `abiFilters` + `packaging.jniLibs.excludes` 固定。
 
 ### 2. 构建 Android APK
 
@@ -113,8 +114,13 @@ CI（[`.github/workflows/android-release.yml`](.github/workflows/android-release
 | 类型 | 来源 |
 | --- | --- |
 | App 本体更新 | 本仓库 Release 的 `version.json`（`releases/latest/download/version.json`），客户端比较 `versionCode` 判断是否有新版 |
-| Core 热更新 | 上游 `Amor5207/lvguo-core` 最新 `core-v*` Release 的 `core-manifest.json`，由宿主侧 `lib/core/core_updater.dart` 下载校验后写入 `core_hot/`，重启生效；core 内建 updater 已关闭 |
-| 发版内置 Core | CI 每次构建都会用上游最新核心覆盖 `jniLibs`（`tool/sync_upstream_core.py`），即使热更不可用也能播 |
+| Core 热更新 | 官方通道 `https://update.pengfei.ink/api/v1/core/check?target=android-arm64-v8a&version=<当前版本>&abiVersion=1`，由 core 内建 updater 负责下载落 `core_hot/`，重启生效 |
+| 发版内置 Core | CI 每次构建都会用上游最新 `core-v*` 核心覆盖 `jniLibs`（`tool/sync_upstream_core.py`），因此 APK 自带的一定不旧于官方通道；即使热更不可用也能播 |
+
+关于 core 通道需要知道的两点：
+
+1. 上游 `hosts/android-tv` 与手机端**共用同一个 `target`（`android-arm64-v8a`）和同一份清单**，即 TV 端与手机端走的是同一个 `core/check` 接口，发布也只需发一次。
+2. 官方通道由作者服务端发布，`core-v*` 上 GitHub Release 后**不保证立刻**同步到 `update.pengfei.ink`（当前 GitHub 已发 1.2.4，通道仍是 1.2.3）。所以本 fork 的策略是：**发版时自行把上游最新核心打进 APK**，官方通道只作为“不换包也能吃到后续小版本”的兜底。
 
 ## 开源协议与免责声明
 

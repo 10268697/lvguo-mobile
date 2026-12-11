@@ -106,8 +106,9 @@ class LvguoCore {
         return null;
       }
       final hotVersion = versionFile.existsSync() ? versionFile.readAsStringSync().trim() : '';
-      if (!semverNewer(hotVersion, baselineVersion)) {
-        // 缺版本记录视为不可信；旧于等于基线的热更也清掉，防止旧 core 长期覆盖新包
+      // 官方通道（update.pengfei.ink）下 core 内建 updater 只落 .so、不写 version.txt，
+      // 因此缺版本记录时按「可信」处理，保持上游原有行为；只有明确记录了旧版本才清理。
+      if (hotVersion.isNotEmpty && baselineVersion.isNotEmpty && !semverNewer(hotVersion, baselineVersion)) {
         try { hotFile.deleteSync(); } catch (_) {}
         try { versionFile.deleteSync(); } catch (_) {}
         try { attemptFile.deleteSync(); } catch (_) {}
@@ -211,9 +212,9 @@ class LvguoCore {
     final cfg = jsonEncode({
       'dataDir': dir,
       'hostKind': hostKind,
-      // 核心热更统一交给宿主侧的 UpstreamCoreUpdater（直连上游 lvguo-core Release）执行，
-      // 这里关闭 core 内建 updater，避免两套逻辑抢同一个 core_hot 目录。
-      'updateMode': 'disabled',
+      // 核心热更走官方通道 https://update.pengfei.ink/api/v1/core/check（core 内建 updater），
+      // 上游 lvguo-core 的 android-tv 与手机端共用同一个 target（android-arm64-v8a）与同一清单。
+      'updateMode': Platform.isAndroid ? 'default' : 'disabled',
       'customUpdateUrl': '',
     });
     final res = await _send('init', cfg);
@@ -227,6 +228,12 @@ class LvguoCore {
     }
     _markHotHealthy(dir);
     _initialized = true;
+    // Android 后台静默检查并暂存 Core 热更新（不阻塞冷启动，下次重启自动生效）
+    if (Platform.isAndroid) {
+      Future.delayed(const Duration(seconds: 4), () {
+        coreUpdateCheck(download: true).catchError((_) => <String, dynamic>{});
+      });
+    }
     return map;
   }
 

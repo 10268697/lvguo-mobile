@@ -33,11 +33,19 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // 本项目只发布 arm64-v8a（v8a）单一架构
+        ndk {
+            abiFilters.clear()
+            abiFilters += "arm64-v8a"
+        }
     }
 
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // 插件 AAR 自带的 v7a / x86 / x86_64 原生库一律剔除，避免混架构包
+            excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
         }
     }
 

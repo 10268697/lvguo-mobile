@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sys
 import urllib.request
 from pathlib import Path
@@ -22,8 +23,9 @@ API = "https://api.github.com/repos/{repo}/releases?per_page=30"
 DOWNLOAD = "https://github.com/{repo}/releases/download/{tag}/core-manifest.json"
 TARGET_TO_ABI = {
     "android-arm64-v8a": "arm64-v8a",
-    "android-armeabi-v7a": "armeabi-v7a",
 }
+# 本项目只发布 arm64-v8a（v8a）单一架构，其余架构目录同步时一并清掉
+STALE_ABI_DIRS = ("armeabi-v7a", "x86", "x86_64")
 
 
 def fetch(url: str, timeout: int = 120) -> bytes:
@@ -87,6 +89,12 @@ def main() -> int:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(data)
             print(f"[core] {target} <- {tag} ({len(data)} bytes, sha256={digest[:12]}…) -> {out}")
+
+        for abi in STALE_ABI_DIRS:
+            stale = dest / abi
+            if stale.is_dir():
+                shutil.rmtree(stale, ignore_errors=True)
+                print(f"[core] 移除多余架构目录 {stale}")
 
         version = str(manifest.get("version") or "").strip()
         if version and args.version_file:

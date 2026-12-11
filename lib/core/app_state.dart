@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'core_updater.dart';
 import 'lvguo_core.dart';
 
 enum SleepTimerMode { off, afterEpisode, minutes }
@@ -180,8 +179,6 @@ class AppState extends ChangeNotifier {
       final supportDir = await getApplicationSupportDirectory();
       final dataDir = '${supportDir.path}/lvguo_core';
       await LvguoCore.instance.init(dataDir);
-      // Android：冷启动后静默检查上游 lvguo-core 是否有更新的核心，有则暂存待下次启动生效
-      if (Platform.isAndroid) UpstreamCoreUpdater.instance.autoCheck();
 
       // 打开首页前并行预载首屏核心数据（最多等待 700ms，不阻塞进页，命中 _inflight 去重）
       final homePreload = Future.wait([

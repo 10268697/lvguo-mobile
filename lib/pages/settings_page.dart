@@ -1,7 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../core/app_state.dart';
-import '../core/core_updater.dart';
 import '../core/lvguo_core.dart';
 import '../core/theme.dart';
 import '../core/update_service.dart';
@@ -1011,25 +1010,27 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _checkCoreUpdate(BuildContext context) async {
-    showLvguoToast(context, '正在检查上游核心引擎更新...');
+    showLvguoToast(context, '正在检查核心引擎更新...');
     try {
-      final info = await UpstreamCoreUpdater.instance.checkAndStage();
+      final res = await LvguoCore.instance.coreUpdateCheck(download: true);
       if (!context.mounted) return;
-      if (info.staged) {
+      final staged = (res['stagedVersion'] ?? res['latestVersion'] ?? '').toString().trim();
+      final state = (res['state'] ?? '').toString().toLowerCase();
+      final updated = res['updated'] == true ||
+          res['staged'] == true ||
+          state == 'staged' ||
+          state == 'ready' ||
+          (staged.isNotEmpty && staged != LvguoCore.instance.coreVersion);
+      if (updated && staged.isNotEmpty) {
         await showGlassDialog<bool>(
           context: context,
           title: '核心引擎已更新',
-          content: '已从上游 ${info.releaseTag} 下载 LvguoCore ${info.latestVersion}，重启应用后生效。',
+          content: '已下载 LvguoCore $staged，重启应用后生效。',
           confirmText: '知道了',
           cancelText: '稍后',
         );
-      } else if (info.hasUpdate) {
-        showLvguoToast(context, '发现核心更新 ${info.latestVersion}，请稍后重试');
-      } else if (!info.checked) {
-        showLvguoToast(context, '暂未取到上游核心版本信息，请稍后重试');
       } else {
-        final cur = info.currentVersion.isNotEmpty ? info.currentVersion : '内置';
-        showLvguoToast(context, '核心引擎已是最新版本（$cur）');
+        showLvguoToast(context, '核心引擎已是最新版本');
       }
     } catch (e) {
       if (context.mounted) {

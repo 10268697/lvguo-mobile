@@ -70,6 +70,7 @@ class _ShellPageState extends State<ShellPage> {
   @override
   void initState() {
     super.initState();
+    AppState.instance.addListener(_onAppStateChanged);
     _refreshNavMode();
     _scheduleBackgroundPreload();
     Future.delayed(const Duration(seconds: 2), () {
@@ -188,8 +189,14 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   void dispose() {
+    AppState.instance.removeListener(_onAppStateChanged);
     _barBrightness.dispose();
     super.dispose();
+  }
+
+  /// 设置页改「底部适配」后立刻按新值重排，不用重启
+  void _onAppStateChanged() {
+    if (mounted) setState(() {});
   }
 
   void _syncBarBrightness() {
@@ -349,16 +356,21 @@ class _ShellPageState extends State<ShellPage> {
     // 手机端：Impeller 真机启用 liquid_glass_widgets 原生 GlassQuality.premium（光学折射 + 镜面高光 + 果冻指示器）
     final activeColor = isFeedDark ? const Color(0xFFA6E86A) : c.accentText;
     final inactiveColor = darkBar ? Colors.white.withValues(alpha: 0.78) : c.t2;
-    // 系统底部安全区：只给「真正的导航栏」让位，判据以 inset 数值为主。
-    // - 三键 / 双键导航栏：inset 至少 40dp，胶囊整体上抬，5 个 Tab 落在导航键之上
-    // - 全面屏手势（显示或隐藏手势条）：inset 是 0~32dp 的手势区高度，胶囊贴底，
-    //   手势条由系统浮层叠在最上层，与国内主流一致
-    // - 部分国产 ROM 的 navigation_mode 枚举与 AOSP 不同（1 可能是全面屏而非双键，
-    //   实测该机全面屏模式上报 24dp），所以不能按枚举字面判断，mode 只用来兜住
-    //   「三键但 inset 上报偏低」的情况
+    // 系统底部安全区判定。
+    // 实测 K90 Max：全面屏 / 全面屏+手势条 / 导航按键三种模式下，系统上报的底部
+    // 安全区**都是约 48dp**，所以「inset 多大」根本无法区分导航方式 —— 只看数值会把
+    // 全面屏也当成导航栏，凭空抬起一截。
+    // 改用系统手势区高度：手势导航时 WindowInsets.systemGestures 有高度（约 24dp），
+    // 三键 / 双键导航时为 0；navigation_mode == 2 作为补充信号。
+    // - 手势导航：胶囊贴底，手势条由系统浮层叠在最上层（与国内主流一致）
+    // - 三键 / 双键：按上报高度整体上抬，5 个 Tab 落在导航键之上
     final rawBottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    final bool hasSystemNavBar = rawBottomInset >= 40 || _navMode == 0;
-    final double systemBottomInset = hasSystemNavBar ? rawBottomInset : 0;
+    final gestureBottomInset = MediaQuery.systemGestureInsetsOf(context).bottom;
+    // 手动指定优先（-1 自动）：个别 ROM 三种导航模式上报完全一样，自动识别不可靠时由用户定
+    final int manual = AppState.instance.navAdaptMode;
+    final bool gestureNav = manual == 1 ||
+        (manual != 0 && (gestureBottomInset >= 16 || _navMode == 2));
+    final double systemBottomInset = gestureNav ? 0 : rawBottomInset;
     // 导航栏区的底色：与 Scaffold 背景一致，保证铺底和页面是同一个色。
     final barBase = isFeedDark ? Colors.black : c.bg;
     final overlayStyle = SystemUiOverlayStyle(

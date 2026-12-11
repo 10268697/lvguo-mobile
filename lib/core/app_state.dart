@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -91,6 +90,10 @@ class AppState extends ChangeNotifier {
   bool keepSpeed = false;
   DanmakuSettings danmaku = const DanmakuSettings();
 
+  /// 底部导航适配：-1 自动识别 / 0 强制按导航键（底部条上抬）/ 1 强制手势（贴底）。
+  /// 自动识别依赖系统手势区高度，个别 ROM 三种模式上报的值完全一样，此时可由用户手动指定。
+  int navAdaptMode = -1;
+
   // TV 端迁移：定时提醒、整点报时、休息时段与睡眠定时
   bool watchCareRemind = false;
   int clockChimeMinutes = 0; // 0关闭, 30每半小时, 60每小时
@@ -161,6 +164,7 @@ class AppState extends ChangeNotifier {
 
       preferredQuality = prefs.getString('lvguo.quality') ?? '1080p';
       playbackSpeed = prefs.getDouble('lvguo.speed') ?? 1.0;
+      navAdaptMode = prefs.getInt('lvguo.navAdapt') ?? -1;
       autoPlayNext = prefs.getBool('lvguo.autoPlayNext') ?? true;
       keepSpeed = prefs.getBool('lvguo.keepSpeed') ?? false;
       watchCareRemind = prefs.getBool('lvguo.watchCare') ?? false;
@@ -266,6 +270,13 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('lvguo.quality', q);
+  }
+
+  Future<void> setNavAdaptMode(int m) async {
+    navAdaptMode = m;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('lvguo.navAdapt', m);
   }
 
   Future<void> setPlaybackSpeed(double s) async {

@@ -5,6 +5,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import '../core/app_state.dart';
 import '../core/format.dart';
 import '../core/lvguo_core.dart';
+import '../core/native_bridge.dart';
 import '../core/theme.dart';
 import '../core/update_service.dart';
 import '../widgets/glass.dart';
@@ -27,6 +28,17 @@ class _ShellPageState extends State<ShellPage> {
   final Set<int> _visited = {0};
   final ValueNotifier<Brightness> _barBrightness = ValueNotifier(Brightness.light);
   DateTime? _lastBackPressAt;
+
+  // 系统导航模式：0 三键 / 1 双键 / 2 手势 / -1 未知。
+  // 手势模式下部分 ROM 仍会上报导航栏高度，仅靠 inset 数值会让底部条白白抬起 48dp。
+  int _navMode = -1;
+  double _lastBottomPadding = -1;
+
+  Future<void> _refreshNavMode() async {
+    final mode = await NativeBridge.getNavigationMode();
+    if (!mounted || mode == _navMode) return;
+    setState(() => _navMode = mode);
+  }
 
   void _handleRootBack() {
     if (_index != 0) {
@@ -58,6 +70,7 @@ class _ShellPageState extends State<ShellPage> {
   @override
   void initState() {
     super.initState();
+    _refreshNavMode();
     _scheduleBackgroundPreload();
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) UpdateService.instance.checkOnLaunch(context);
@@ -165,6 +178,12 @@ class _ShellPageState extends State<ShellPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _syncBarBrightness();
+    // 用户在系统设置里切换导航方式后，inset 会变，此时重新读一次导航模式
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
+    if ((bottom - _lastBottomPadding).abs() > 1) {
+      _lastBottomPadding = bottom;
+      _refreshNavMode();
+    }
   }
 
   @override
@@ -330,10 +349,16 @@ class _ShellPageState extends State<ShellPage> {
     // 手机端：Impeller 真机启用 liquid_glass_widgets 原生 GlassQuality.premium（光学折射 + 镜面高光 + 果冻指示器）
     final activeColor = isFeedDark ? const Color(0xFFA6E86A) : c.accentText;
     final inactiveColor = darkBar ? Colors.white.withValues(alpha: 0.78) : c.t2;
-    // 系统底部安全区：GlassTabBar 自身不处理安全区，这里按系统上报值处理，不做阈值推断。
-    // - 三键 / 双键导航栏上报 42~48dp，胶囊整体上抬，5 个 Tab 落在导航键之上
-    // - 全面屏手势模式系统上报 0，胶囊贴底，底部不会多出空白
-    final systemBottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    // 系统底部安全区：先看导航模式，再看 inset。
+    // - 三键 / 双键（0 / 1）：系统上报 42~48dp，胶囊整体上抬，5 个 Tab 落在导航键之上
+    // - 全面屏手势（2）：胶囊贴底。手势条是系统浮层不占布局，且部分 ROM 在手势模式下
+    //   仍会上报导航栏高度，若照着上抬就会在底部多出一块空白
+    // - 读不到模式（-1）：退回 inset 数值，≥32dp 视为导航栏
+    final rawBottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final bool gestureNav = _navMode == 2;
+    final double systemBottomInset = gestureNav
+        ? 0
+        : (_navMode == 0 || _navMode == 1 ? rawBottomInset : (rawBottomInset >= 32 ? rawBottomInset : 0));
     // 导航栏区的底色：与 Scaffold 背景一致，保证铺底和页面是同一个色。
     final barBase = isFeedDark ? Colors.black : c.bg;
     final overlayStyle = SystemUiOverlayStyle(
@@ -372,7 +397,7 @@ class _ShellPageState extends State<ShellPage> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: systemBottomInset + 20,
+                height: systemBottomInset + 32,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -381,10 +406,10 @@ class _ShellPageState extends State<ShellPage> {
                         end: Alignment.bottomCenter,
                         colors: [
                           barBase.withValues(alpha: 0),
-                          barBase.withValues(alpha: 0.55),
+                          barBase.withValues(alpha: 0.75),
                           barBase,
                         ],
-                        stops: const [0.0, 0.32, 0.75],
+                        stops: const [0.0, 0.20, 0.58],
                       ),
                     ),
                   ),

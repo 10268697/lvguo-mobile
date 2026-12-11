@@ -109,6 +109,17 @@ class NativeBridge {
     return {'versionName': '1.0.0', 'versionCode': 1};
   }
 
+  /// 系统导航模式：0 三键 / 1 双键 / 2 手势 / -1 未知（非 Android 或 ROM 未写入时为 -1）
+  static Future<int> getNavigationMode() async {
+    if (Platform.isAndroid) {
+      try {
+        final mode = await _ch.invokeMethod<int>('getNavigationMode');
+        if (mode != null) return mode;
+      } catch (_) {}
+    }
+    return -1;
+  }
+
   /// 调起系统安装器安装已下载的 APK
   static Future<Map<String, dynamic>> installApk(String path) async {
     if (Platform.isAndroid) {

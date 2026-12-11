@@ -74,6 +74,11 @@ class MainActivity : FlutterActivity() {
                     val h = (call.argument<Number>("height")?.toInt() ?: 9).coerceAtLeast(1)
                     result.success(enterPipMode(w, h))
                 }
+                // 系统导航模式：0 三键 / 1 双键 / 2 手势 / -1 未知（部分 ROM 不写该值）。
+                // 底部导航条要据此决定是否让开系统导航区：三键必须上抬，手势应贴底。
+                "getNavigationMode" -> {
+                    result.success(currentNavigationMode())
+                }
                 "updateMediaSession" -> {
                     val title = call.argument<String>("title") ?: "绿果短剧"
                     val subtitle = call.argument<String>("subtitle") ?: ""
@@ -339,8 +344,20 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun isPackageInstalled(pkg: String): Boolean {
+    /**
+     * 读取系统导航模式：0 三键 / 1 双键 / 2 手势 / -1 未知。
+     * 手势模式下系统上报的底部 inset 仍可能是导航栏高度（部分 ROM 隐藏手势条时尤其明显），
+     * 因此不能只靠 inset 数值判断，需要用该值区分「要不要给系统导航区让位」。
+     */
+    private fun currentNavigationMode(): Int {
         return try {
+            Settings.Secure.getInt(contentResolver, "navigation_mode", -1)
+        } catch (e: Exception) {
+            -1
+        }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {        return try {
             packageManager.getPackageInfo(pkg, 0)
             true
         } catch (_: PackageManager.NameNotFoundException) {

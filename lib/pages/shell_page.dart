@@ -330,19 +330,23 @@ class _ShellPageState extends State<ShellPage> {
     // 手机端：Impeller 真机启用 liquid_glass_widgets 原生 GlassQuality.premium（光学折射 + 镜面高光 + 果冻指示器）
     final activeColor = isFeedDark ? const Color(0xFFA6E86A) : c.accentText;
     final inactiveColor = darkBar ? Colors.white.withValues(alpha: 0.78) : c.t2;
-    // 系统底部安全区自适应：GlassTabBar 自身不处理安全区。
-    // - 三键 / 双键导航栏高度约 42~48dp，必须整体上抬，否则 5 个 Tab 会被导航键压住
-    // - 手势导航一般是 0（全面屏手势），个别 ROM 会报 16~24dp 的手势条高度，
-    //   这种情况保持贴底才不会在底部多出一块空白
-    final rawBottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    final systemBottomInset = rawBottomInset >= 32 ? rawBottomInset : 0.0;
+    // 系统底部安全区：GlassTabBar 自身不处理安全区，这里按系统上报值处理，不做阈值推断。
+    // - 三键 / 双键导航栏上报 42~48dp，胶囊整体上抬，5 个 Tab 落在导航键之上
+    // - 全面屏手势模式系统上报 0，胶囊贴底，底部不会多出空白
+    final systemBottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    // 导航栏区的底色：与 Scaffold 背景一致，保证铺底和页面是同一个色。
+    final barBase = isFeedDark ? Colors.black : c.bg;
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: darkBar ? Brightness.light : Brightness.dark,
       statusBarBrightness: darkBar ? Brightness.dark : Brightness.light,
-      // 存在实体导航栏时用页面底色铺底，避免玻璃条下方的导航区露出滚动内容
-      systemNavigationBarColor:
-          systemBottomInset > 0 ? (isFeedDark ? Colors.black : c.bg) : Colors.transparent,
+      // Android 15 起 targetSdk ≥ 35 由系统强制 edge-to-edge，setNavigationBarColor 会被忽略；
+      // 导航区铺底改由下面 Stack 里的渐变遮罩负责，这里保留同色只对旧系统生效。
+      systemNavigationBarColor: systemBottomInset > 0 ? barBase : Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      // 关掉 Android 10+ 三键导航默认给导航栏加的半透明遮罩，
+      // 否则导航区会比页面底色更灰，出现割裂的第二层灰。
+      systemNavigationBarContrastEnforced: false,
       systemNavigationBarIconBrightness: darkBar ? Brightness.light : Brightness.dark,
     );
 
@@ -360,6 +364,32 @@ class _ShellPageState extends State<ShellPage> {
         body: Stack(
           children: [
             body,
+            // 导航栏区铺底 + 胶囊下沿渐隐。
+            // 一层做两件事：① 替代在 Android 15+ 已失效的系统栏配色，把导航区真正铺成页面底色；
+            // ② 让滚到底的内容在悬浮胶囊下方自然淡出，而不是被胶囊切断成一截。
+            if (systemBottomInset > 0)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: systemBottomInset + 20,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          barBase.withValues(alpha: 0),
+                          barBase.withValues(alpha: 0.55),
+                          barBase,
+                        ],
+                        stops: const [0.0, 0.32, 0.75],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               left: 0,
               right: 0,

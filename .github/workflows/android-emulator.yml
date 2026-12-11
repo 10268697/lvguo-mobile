@@ -1,0 +1,142 @@
+name: 模拟器调试包（x86_64 · 仅 artifact）
+
+# 目的：本机雷电等 x86_64 模拟器调试用。
+# 与发版流水线彻底隔离：只在手动触发时跑，只上传 artifact，不建 Release、不推 tag、不用正式签名。
+# 产物包名带 .x86 后缀、debug 签名，可与正式版共存，不会被误当成发版包。
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: 'lvguo-core 的 ref（留空自动取最新 core-v* 标签）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: x86_64 调试包
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析上游 core 版本
+        id: core
+        run: |
+          set -euo pipefail
+          REF="${{ inputs.core_ref }}"
+          if [ -z "$REF" ]; then
+            REF="$(curl -sS -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/Amor5207/lvguo-core/releases?per_page=30" \
+              | python3 -c "import sys,json;print([r['tag_name'] for r in json.load(sys.stdin) if r['tag_name'].startswith('core-v')][0])")"
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "使用 lvguo-core ref: $REF"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 检出 lvguo-core
+        uses: actions/checkout@v4
+        with:
+          repository: Amor5207/lvguo-core
+          ref: ${{ steps.core.outputs.ref }}
+          path: .core-src
+
+      - name: 交叉编译 core（x86_64-linux-android）
+        env:
+          NDK_ROOT: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-linux-android
+          NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android21-clang"
+          export CC_x86_64_linux_android="$NDK_BIN/x86_64-linux-android21-clang"
+          export AR_x86_64_linux_android="$NDK_BIN/llvm-ar"
+          cd .core-src
+          cargo build --release --target x86_64-linux-android -p lvguo-core
+          mkdir -p ../android/app/src/main/jniLibs/x86_64
+          cp target/x86_64-linux-android/release/liblvguo_core.so ../android/app/src/main/jniLibs/x86_64/
+          file ../android/app/src/main/jniLibs/x86_64/liblvguo_core.so
+          ls -l ../android/app/src/main/jniLibs/x86_64/
+
+      - name: 配置 Gradle 镜像（含 Flutter 内嵌构建）
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/zz-ci-mirrors.gradle" <<'GRADLE'
+          def mirrors = [
+              'https://maven-central.storage-download.googleapis.com/maven2',
+              'https://maven.aliyun.com/repository/public',
+              'https://maven.aliyun.com/repository/gradle-plugin',
+              'https://maven.aliyun.com/repository/google',
+          ]
+
+          def addMirrors = { repos ->
+              mirrors.each { u ->
+                  try {
+                      repos.maven { m ->
+                          m.name = 'mirror-' + Math.abs(u.hashCode())
+                          m.url = u
+                      }
+                  } catch (Throwable ignored) {
+                  }
+              }
+          }
+
+          settingsEvaluated { settings ->
+              try {
+                  def repos = settings.pluginManagement.repositories
+                  if (repos.isEmpty()) {
+                      repos.gradlePluginPortal()
+                  }
+                  addMirrors(repos)
+              } catch (Throwable ignored) {
+              }
+              try {
+                  addMirrors(settings.dependencyResolutionManagement.repositories)
+              } catch (Throwable ignored) {
+              }
+          }
+          GRADLE
+
+      - name: 构建 x86_64 调试包
+        env:
+          # 模拟器包：切到 x86_64 单架构，gradle 会自动加 .x86 包名后缀并改用 debug 签名
+          ORG_GRADLE_PROJECT_lvguoAbi: x86_64
+        run: |
+          set -euo pipefail
+          flutter pub get
+          ok=0
+          for i in 1 2 3 4 5; do
+            echo "=== 构建尝试 $i/5 ==="
+            if flutter build apk --release --target-platform android-x64; then
+              ok=1
+              break
+            fi
+            echo "::warning::第 $i 次构建失败（多为 Maven 限流），60 秒后重试"
+            sleep 60
+          done
+          [ "$ok" = "1" ] || { echo "::error::连续 5 次构建失败"; exit 1; }
+          cp build/app/outputs/flutter-apk/app-release.apk "lvguo-mobile-emulator-x86_64.apk"
+          ls -lh lvguo-mobile-emulator-x86_64.apk
+          "$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -1)/aapt" dump badging lvguo-mobile-emulator-x86_64.apk | grep -E "^package:|native-code" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lvguo-mobile-emulator-x86_64
+          path: lvguo-mobile-emulator-x86_64.apk
+          if-no-files-found: error
+          retention-days: 30

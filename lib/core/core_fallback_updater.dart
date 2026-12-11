@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -65,6 +66,11 @@ class CoreFallbackUpdater {
   }) async {
     if (!Platform.isAndroid || dataDir.isEmpty) {
       return const CoreFallbackResult(checked: false, error: '仅 Android 支持核心热更');
+    }
+    // 上游只发布 arm64-v8a / armeabi-v7a 的 Android 核心；
+    // x86_64 模拟器调试包绝不能去下载 arm64 的核心，否则重启后直接崩。
+    if (Abi.current() != Abi.androidArm64) {
+      return const CoreFallbackResult(checked: false, error: '当前架构无上游核心产物');
     }
     if (_running) {
       return const CoreFallbackResult(checked: false, error: '正在检查中');

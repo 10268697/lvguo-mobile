@@ -11,6 +11,12 @@ plugins {
 val releaseKeystorePath: String = System.getenv("LVGUO_KEYSTORE") ?: ""
 val hasReleaseKeystore: Boolean = releaseKeystorePath.isNotEmpty() && File(releaseKeystorePath).exists()
 
+// 默认只发布 arm64-v8a（v8a）。模拟器调试时显式传 -PlvguoAbi=x86_64 才会切换到 x86_64 单架构，
+// 该参数只由 .github/workflows/android-emulator.yml 与 tool/build_emulator_apk 使用，发版流水线不会传。
+val targetAbi: String =
+    (project.findProperty("lvguoAbi") as String?)?.trim().takeUnless { it.isNullOrEmpty() } ?: "arm64-v8a"
+val isEmulatorBuild: Boolean = targetAbi != "arm64-v8a"
+
 android {
     namespace = "ink.pengfei.lvguo_mobile"
     compileSdk = 36
@@ -34,18 +40,25 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // 本项目只发布 arm64-v8a（v8a）单一架构
+        // 单架构构建：发版为 arm64-v8a，模拟器调试包为 x86_64
         ndk {
             abiFilters.clear()
-            abiFilters += "arm64-v8a"
+            abiFilters += targetAbi
+        }
+        if (isEmulatorBuild) {
+            // 模拟器包独立包名，可与正式版共存，也避免被误当成发版产物
+            applicationIdSuffix = ".x86"
+            versionNameSuffix = "-x86"
         }
     }
 
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            // 插件 AAR 自带的 v7a / x86 / x86_64 原生库一律剔除，避免混架构包
-            excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+            if (!isEmulatorBuild) {
+                // 正式包只保留 arm64-v8a，插件 AAR 自带的 v7a / x86 / x86_64 一律剔除
+                excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+            }
         }
     }
 
@@ -67,11 +80,14 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                // 本地未配置签名密钥时沿用 debug 签名，仅用于自测
-                signingConfigs.getByName("debug")
+            // 模拟器包一律用 debug 签名，绝不使用正式发布密钥
+            signingConfig = when {
+                isEmulatorBuild -> signingConfigs.getByName("debug")
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                else -> {
+                    // 本地未配置签名密钥时沿用 debug 签名，仅用于自测
+                    signingConfigs.getByName("debug")
+                }
             }
         }
     }

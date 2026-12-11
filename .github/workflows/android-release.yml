@@ -86,7 +86,7 @@ jobs:
               $0 ~ "^## v?" ver "([^0-9]|$)" { flag = 1; next }
               flag && /^## / { exit }
               flag { print }
-            ' CHANGELOG.md > changelog-section.md
+            ' CHANGELOG.md | sed '/./,$!d' > changelog-section.md
           fi
           if [ -s changelog-section.md ]; then
             cp changelog-section.md release-notes.md

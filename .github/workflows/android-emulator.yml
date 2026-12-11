@@ -57,15 +57,20 @@ jobs:
           path: .core-src
 
       - name: 交叉编译 core（x86_64-linux-android）
-        env:
-          NDK_ROOT: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
           set -euo pipefail
           rustup target add x86_64-linux-android
-          NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android21-clang"
-          export CC_x86_64_linux_android="$NDK_BIN/x86_64-linux-android21-clang"
-          export AR_x86_64_linux_android="$NDK_BIN/llvm-ar"
+          # runner 提供的 ANDROID_NDK_* 只能从 shell 读，${{ env }} 取不到
+          NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}}"
+          if [ -z "$NDK_ROOT" ] || [ ! -d "$NDK_ROOT" ]; then
+            NDK_ROOT="$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/ndk/* 2>/dev/null | sort -V | tail -1)"
+          fi
+          echo "NDK_ROOT=$NDK_ROOT"
+          CC_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android21-clang"
+          test -x "$CC_BIN" || { echo "::error::找不到 $CC_BIN"; exit 1; }
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_BIN"
+          export CC_x86_64_linux_android="$CC_BIN"
+          export AR_x86_64_linux_android="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
           cd .core-src
           cargo build --release --target x86_64-linux-android -p lvguo-core
           mkdir -p ../android/app/src/main/jniLibs/x86_64

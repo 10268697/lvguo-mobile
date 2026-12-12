@@ -1,13 +1,15 @@
 name: lvguo_mobile
 description: "绿果移动版 — 基于 Flutter 与 lvguo-core 的跨端短剧客户端（Android 手机 / 平板 & iOS / iPadOS）"
 publish_to: 'none'
-version: 1.0.11+10011
+version: 1.0.16+10016
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   cupertino_icons: ^1.0.8
   ffi: ^2.1.3

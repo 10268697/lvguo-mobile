@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'core/app_state.dart';
 import 'core/lvguo_core.dart';
@@ -72,6 +73,19 @@ class _LvguoMobileAppState extends State<LvguoMobileApp> with WidgetsBindingObse
         return MaterialApp(
           title: '绿果',
           debugShowCheckedModeBanner: false,
+          // 不挂本地化代理时，Flutter 只有英文包：长按选词菜单会显示
+          // Cut / Copy / Paste / Share / Select all，日期选择器等内置文案同样是英文。
+          // 固定中文（简中）即可让系统级文案全部中文化。
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [
+            Locale('zh', 'CN'),
+            Locale('en', 'US'),
+          ],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           theme: buildLvguoTheme(Brightness.light),
           darkTheme: buildLvguoTheme(Brightness.dark),
           themeMode: s.effectiveThemeMode,

@@ -305,17 +305,19 @@ class _CommentSheetBodyState extends State<_CommentSheetBody> {
     final kb = MediaQuery.viewInsetsOf(context).bottom;
     final padBot = MediaQuery.paddingOf(context).bottom;
     final viewPadBot = MediaQuery.viewPaddingOf(context).bottom;
+    // 弹层里的 padding 可能被对话框路由消费成 0，取两者中有效的一份，
+    // 否则输入区底部会完全不留白、表情行直接压在系统导航键上。
     final safeBot = padBot > 0 ? padBot : viewPadBot;
     final h = MediaQuery.sizeOf(context).height * 0.72;
     final countLabel = _total > 0 ? '$_total条评论' : '评论';
 
     return Padding(
+      // 面板顶边固定：底边让开键盘（padding=kb）、高度同步减去 kb，
+      // 两者抵消后顶边恒在 H-h，不会有整块上移/下坠，也不可能出现「浮起的输入框
+      // 与还没收完的键盘重叠」。输入框留在面板内的底边，跟着这条边一起走。
       padding: EdgeInsets.only(bottom: kb),
       child: LiquidSheet(
-        // 高度与键盘互补（height + kb = h），顶边恒在 H - h 不动。
-        // 之前键盘态用 0.62×(H-kb)：顶边会跟着键盘上下挪 20 多 dp，底边又跟着键盘走一遍，
-        // 两段位移叠加，收起键盘时就表现为内容先窜一下再慢慢落。
-        height: kb > 0 ? (h - kb).clamp(200.0, h) : h,
+        height: (h - kb).clamp(140.0, h),
         darkOverride: widget.darkOverride,
         floating: false,
         child: Column(
@@ -404,8 +406,15 @@ class _CommentSheetBodyState extends State<_CommentSheetBody> {
                     ? Colors.white.withValues(alpha: 0.10)
                     : c.fill2;
 
+                // 输入区留在面板内的底边，不再浮到列表上方：
+                // 面板变矮时它自然贴着键盘上沿，全程不盖住任何内容，也不会有独立位移动画。
+                // 底部留白按键盘剩余高度连续计算：原来写成「有键盘 8 / 无键盘 safeBot」两档硬切，
+                // 键盘收到只剩十几 dp 的那一帧，面板底边已经落到屏幕底、留白却还是 8，
+                // 表情行就会被压进系统导航区，然后 kb=0 时又猛地弹开 —— 就是那一瞬的重叠。
+                // 现在 safeBot+8-kb 保证「表情行底线」始终停在 H-safeBot-8 这条线上，全程不压导航区、不跳变。
+                final bottomGap = safeBot + 8 - kb;
                 return Container(
-                  padding: EdgeInsets.fromLTRB(12, 10, 12, kb > 0 ? 10 : (safeBot + 14)),
+                  padding: EdgeInsets.fromLTRB(12, 8, 12, bottomGap < 8 ? 8 : bottomGap),
                   decoration: BoxDecoration(
                     border: Border(top: BorderSide(color: c.sep, width: 0.5)),
                   ),

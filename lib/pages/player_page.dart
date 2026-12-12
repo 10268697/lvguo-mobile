@@ -406,10 +406,42 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   String _epVid(Map<String, dynamic> ep) => (ep['vid'] ?? ep['itemId'] ?? ep['id'] ?? '').toString();
 
+  // 播放页「评论」按钮上显示评论总数。评论列表接口本身就返回 total，
+  // 不必去抓别的接口；进入/切换剧集时静默取一次，按「剧集 + 当前集」缓存，
+  // 取不到就维持原来的「评论」两个字，不占位也不转圈。
+  int _commentTotal = 0;
+  final Map<String, int> _commentTotalCache = {};
+
+  String get _currentVid {
+    if (_episodes.isEmpty) return '';
+    final i = _current.clamp(0, _episodes.length - 1);
+    return _epVid(_episodes[i]);
+  }
+
+  Future<void> _refreshCommentTotal() async {
+    final vid = _currentVid;
+    if (vid.isEmpty) return;
+    final key = '$_seriesId|$vid';
+    final cached = _commentTotalCache[key];
+    if (cached != null) {
+      if (mounted && cached != _commentTotal) setState(() => _commentTotal = cached);
+      return;
+    }
+    try {
+      final res = await LvguoCore.instance.comments(id: _seriesId, vid: vid, offset: 0);
+      final raw = res['total'] ?? res['count'];
+      if (raw is num && raw > 0) {
+        _commentTotalCache[key] = raw.toInt();
+        if (mounted) setState(() => _commentTotal = raw.toInt());
+      }
+    } catch (_) {}
+  }
+
   Future<void> _activateEpisode(int idx) async {
     if (idx < 0 || idx >= _episodes.length) return;
     _reportProgress();
     _current = idx;
+    _refreshCommentTotal();
 
     // 暂停其他容器，保留 [idx-1, idx, idx+1, idx+2] 释放更远的控制器
     for (final entry in _controllers.entries.toList()) {
@@ -2233,14 +2265,21 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 const SizedBox(height: 16),
                 _railBtn(
                   CupertinoIcons.chat_bubble_text_fill,
-                  '评论',
-                  () => showCommentSheet(
-                    context,
-                    seriesId: _seriesId,
-                    vid: vid,
-                    title: title,
-                    darkOverride: true,
-                  ),
+                  _commentTotal > 0 ? fmtHeat(_commentTotal) : '评论',
+                  () async {
+                    await showCommentSheet(
+                      context,
+                      seriesId: _seriesId,
+                      vid: vid,
+                      title: title,
+                      darkOverride: true,
+                    );
+                    // 发过评论 / 删过评论后总数会变，关掉面板重取一次
+                    if (mounted) {
+                      _commentTotalCache.remove('$_seriesId|$_currentVid');
+                      _refreshCommentTotal();
+                    }
+                  },
                 ),
                 const SizedBox(height: 16),
                 AnimatedBuilder(

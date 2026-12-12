@@ -22,6 +22,10 @@ on:
         description: '更新说明（留空自动生成）'
         required: false
         default: ''
+      publish:
+        description: '是否创建 GitHub Release（false = 只构建并上传 artifact，供真机内测）'
+        required: false
+        default: 'true'
 
 permissions:
   contents: write
@@ -280,6 +284,7 @@ jobs:
           cat out/version.json
 
       - name: 发布 GitHub Release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish == 'false') }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -294,3 +299,14 @@ jobs:
               --notes-file release-notes.md \
               --latest
           fi
+
+      # 内测通道：手动触发且 publish=false 时，产物只留在这个 workflow 的 artifact 里，
+      # 不建 Release、不打 tag、不产生对外下载链接，供真机验证后再决定是否发布。
+      - name: 上传内测产物（artifact）
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lvguo-mobile-${{ steps.ver.outputs.name }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7

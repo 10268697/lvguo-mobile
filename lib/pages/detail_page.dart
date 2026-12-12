@@ -967,7 +967,11 @@ class _DetailPageState extends State<DetailPage> with SingleTickerProviderStateM
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
         statusBarBrightness: Brightness.dark,
+        // 页面下半是浅色底（选集/简介），导航键必须用深色图标；
+        // 不写这一项会沿用上一页留下的值（从深色栏页面进来就是白色图标，在浅底上等于隐形）
         systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.dark,
+        systemNavigationBarContrastEnforced: false,
       ),
       child: Scaffold(
         backgroundColor: c.bg,

@@ -312,7 +312,10 @@ class _CommentSheetBodyState extends State<_CommentSheetBody> {
     return Padding(
       padding: EdgeInsets.only(bottom: kb),
       child: LiquidSheet(
-        height: kb > 0 ? (MediaQuery.sizeOf(context).height - kb) * 0.62 : h,
+        // 高度与键盘互补（height + kb = h），顶边恒在 H - h 不动。
+        // 之前键盘态用 0.62×(H-kb)：顶边会跟着键盘上下挪 20 多 dp，底边又跟着键盘走一遍，
+        // 两段位移叠加，收起键盘时就表现为内容先窜一下再慢慢落。
+        height: kb > 0 ? (h - kb).clamp(200.0, h) : h,
         darkOverride: widget.darkOverride,
         floating: false,
         child: Column(

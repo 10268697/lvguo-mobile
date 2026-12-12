@@ -4,7 +4,7 @@
 
 # 绿果移动版 lvguo-mobile
 
-**[`lvguo-core`](https://github.com/Amor5207/lvguo-core) 的官方衍生作品 · 基于 Flutter 与 `lvguo-core` 构建的跨端短剧客户端**
+**[`lvguo-core`](https://github.com/Amor5207/lvguo-core) 的官方衍生作品 · 基于 Kotlin 与 `lvguo-core` 构建的安卓短剧客户端**
 
 [![Derivative](https://img.shields.io/badge/derivative%20of-lvguo--core-16a34a?style=flat-square)](https://github.com/Amor5207/lvguo-core)
 [![Flutter](https://img.shields.io/badge/Flutter-Android%20%7C%20iOS%20%7C%20iPadOS-02569B?style=flat-square)](https://flutter.dev)

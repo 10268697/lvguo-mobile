@@ -6,6 +6,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core_fallback_updater.dart';
 import 'semver.dart';
@@ -53,6 +54,12 @@ class LvguoCore {
   static final LvguoCore instance = LvguoCore._();
 
   static const Duration _cacheTtl = Duration(minutes: 3);
+  /// 磁盘持久化缓存的有效期：冷启动时页面先按这个期限内的旧数据秒出，再后台无感刷新
+  static const Duration _diskCacheTtl = Duration(hours: 24);
+  static const String _diskCachePrefix = 'lvguo.corecache.';
+  static const int _diskCacheMaxEntries = 200;
+  /// play 的媒体地址带时效签名，落盘复用可能拿到过期地址，禁止持久化
+  static const Set<String> _diskPersistSkip = {'play'};
   static const Set<String> _cacheableActions = {
     'home',
     'rank',
@@ -229,6 +236,8 @@ class LvguoCore {
     }
     _markHotHealthy(dir);
     _initialized = true;
+    // 还原磁盘缓存（必须在首页 hydrate 之前完成，冷启动才能秒出旧数据）
+    await _restoreDiskCache();
     // Android 后台静默检查并暂存 Core 热更新（不阻塞冷启动，下次重启自动生效）
     if (Platform.isAndroid) {
       Future.delayed(const Duration(seconds: 4), () => _checkCoreUpdateOnLaunch(dir));
@@ -288,11 +297,83 @@ class LvguoCore {
     _memCache.removeWhere((k, _) => k.startsWith(prefix));
   }
 
-  /// 同步读取未过期的内存缓存，供页面首帧 0ms 直接渲染
+  /// 把成功的缓存响应落盘（fire-and-forget），冷启动时还原，让常用页免等网络秒出
+  void _persistCacheEntry(String cacheKey, dynamic data) {
+    final action = cacheKey.split(':').first;
+    if (_diskPersistSkip.contains(action)) return;
+    try {
+      SharedPreferences.getInstance().then((prefs) async {
+        final now = DateTime.now();
+        await prefs.setString(
+          '$_diskCachePrefix$cacheKey',
+          jsonEncode({'ts': now.millisecondsSinceEpoch, 'data': data}),
+        );
+        // 超量时按时间戳淘汰最旧的一批（只动持久层，不影响内存缓存）
+        final keys = prefs.getKeys().where((k) => k.startsWith(_diskCachePrefix)).toList();
+        if (keys.length <= _diskCacheMaxEntries) return;
+        final scored = <MapEntry<String, int>>[];
+        for (final k in keys) {
+          final raw = prefs.getString(k);
+          var ts = 0;
+          if (raw != null && raw.isNotEmpty) {
+            try {
+              ts = ((jsonDecode(raw) as Map<String, dynamic>)['ts'] as num?)?.toInt() ?? 0;
+            } catch (_) {}
+          }
+          scored.add(MapEntry(k, ts));
+        }
+        scored.sort((a, b) => a.value.compareTo(b.value));
+        final drop = scored.take(keys.length - _diskCacheMaxEntries + 20).map((e) => e.key).toList();
+        for (final k in drop) {
+          await prefs.remove(k);
+        }
+      }).catchError((_) {});
+    } catch (_) {}
+  }
+
+  /// 启动时把磁盘缓存还原进内存（带原始时间戳，超过 24h 的顺手清掉）。
+  /// 必须在首页 hydrate 之前完成，因此由 init() 串行 await。
+  Future<void> _restoreDiskCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final keys = prefs.getKeys().where((k) => k.startsWith(_diskCachePrefix)).toList();
+      if (keys.isEmpty) return;
+      final now = DateTime.now();
+      final stale = <String>[];
+      for (final k in keys) {
+        final raw = prefs.getString(k);
+        if (raw == null || raw.isEmpty) {
+          stale.add(k);
+          continue;
+        }
+        try {
+          final m = jsonDecode(raw) as Map<String, dynamic>;
+          final ts = DateTime.fromMillisecondsSinceEpoch((m['ts'] as num).toInt());
+          if (now.difference(ts) > _diskCacheTtl) {
+            stale.add(k);
+            continue;
+          }
+          final key = k.substring(_diskCachePrefix.length);
+          final existing = _memCache[key];
+          if (existing != null && !existing.ts.isBefore(ts)) continue;
+          _memCache[key] = _CacheEntry(ts, m['data']);
+        } catch (_) {
+          stale.add(k);
+        }
+      }
+      for (final k in stale) {
+        await prefs.remove(k);
+      }
+    } catch (_) {}
+  }
+
+  /// 同步读取缓存供页面首帧直接渲染。
+  /// 接受 24 小时内的条目（含冷启动从磁盘还原的旧数据）：页面拿到旧数据秒出，
+  /// 随后各自的 _load 会走 call() 按 3 分钟新鲜度判定触发网络刷新，实现「先旧后新」。
   dynamic peekCache(String action, [Map<String, dynamic> params = const {}]) {
     final key = '$action:${jsonEncode(params)}';
     final hit = _memCache[key];
-    if (hit != null && DateTime.now().difference(hit.ts) < _cacheTtl) {
+    if (hit != null && DateTime.now().difference(hit.ts) < _diskCacheTtl) {
       return hit.data;
     }
     return null;
@@ -335,6 +416,7 @@ class LvguoCore {
     final future = _send('call', action, jsonEncode(params), background).then((data) {
       if (canCache) {
         _memCache[cacheKey] = _CacheEntry(DateTime.now(), data);
+        _persistCacheEntry(cacheKey, data);
       }
       return data;
     });

@@ -28,6 +28,7 @@ class _BrowsePageState extends State<BrowsePage> {
   int _offset = 0;
   String _session = '';
   int _reqSeq = 0;
+  int _topUpCount = 0;
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -173,6 +174,7 @@ class _BrowsePageState extends State<BrowsePage> {
   Future<void> _loadList({bool reset = false, bool forceRefresh = false, bool showLoading = false}) async {
     final seq = ++_reqSeq;
     if (reset) {
+      _topUpCount = 0;
       setState(() {
         _loading = _items.isEmpty || forceRefresh || showLoading;
         _offset = 0;
@@ -204,6 +206,12 @@ class _BrowsePageState extends State<BrowsePage> {
         _loading = false;
         _loadingMore = false;
       });
+      // 首轮先出、后台续拉补齐：core 首屏只跑 1 轮上游请求，结果不足一屏且有更多时
+      // 静默续拉（core 对续拉请求仍按多轮凑齐返回）。用户中途改筛选会因 _reqSeq 递增自动丢弃。
+      if (_items.length < 12 && _hasMore && _topUpCount < 3 && seq == _reqSeq) {
+        _topUpCount++;
+        _loadList(reset: false);
+      }
     } catch (_) {
       if (mounted && seq == _reqSeq) {
         setState(() {

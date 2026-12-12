@@ -68,7 +68,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _enteringPip = false;
   bool _wasPlayingBeforePip = false;
   bool _appliedInitialSeek = false;
-  int _fitMode = 0; // 0: 适应, 1: 铺满, 2: 拉伸
+  int _fitMode = 1; // 0: 适应, 1: 铺满, 2: 拉伸（默认铺满，见 _buildVideoSurface）
   bool _showFsHud = true;
   DateTime _lastMediaSync = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _hudTimer;
@@ -704,7 +704,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   void _bumpFsHud() {
     _hudTimer?.cancel();
     setState(() => _showFsHud = true);
-    _hudTimer = Timer(const Duration(seconds: 4), () {
+    // 全屏播放 3 秒无操作自动收起控件，只剩视频与弹幕
+    _hudTimer = Timer(const Duration(seconds: 3), () {
       if (mounted && _isFullscreen && _isPlaying) {
         setState(() => _showFsHud = false);
       }
@@ -1708,7 +1709,18 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       ctrl,
       key: ValueKey('vp_${idx}_${_isFullscreen ? 1 : 0}_${_inPip ? 1 : 0}'),
     );
-    if (_fitMode == 1) {
+    // 竖屏视频在竖屏播放页默认铺满（红果那种效果）：原来默认「适应」会在视频上下
+    // 留两条「封面 + 高斯模糊 + 黑罩」的填充带，把可视面积吃掉一大块。
+    // 但两种情况必须回退为完整显示，否则铺满会裁掉太多：
+    //   全屏 / 画中画：竖屏视频铺满会把上下裁掉大半；
+    //   横屏视频（16:9）竖屏播放：铺满会把左右裁掉大半。
+    int mode = _fitMode;
+    if (_isFullscreen || _inPip) {
+      mode = 0;
+    } else if (ar >= 1.0 && mode == 1) {
+      mode = 0;
+    }
+    if (mode == 1) {
       return ClipRect(
         child: SizedBox.expand(
           child: FittedBox(
@@ -1722,7 +1734,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         ),
       );
     }
-    if (_fitMode == 2) {
+    if (mode == 2) {
       return SizedBox.expand(child: vp);
     }
     return Stack(
@@ -1833,19 +1845,22 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
             ),
           ),
-        // 顶部和底部轻渐变遮罩（保证无底色白字图标清晰）
+        // 顶部和底部轻渐变遮罩（保证无底色白字图标清晰）。
+        // 参数刻意压得很淡：这两层是常驻的，越黑视频被压掉的可见面积越多。
+        // 顶部只保 20% 黑、高 52dp；底部原来 60% 黑铺 185dp（占屏 17%），现改 28% 黑、118dp，
+        // 只覆盖剧名/进度条/选集条本身，上下多出来的画面全部还给视频。
         Positioned(
           left: 0,
           right: 0,
           top: 0,
-          height: safeTop + 64,
+          height: safeTop + 52,
           child: const IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0x66000000), Colors.transparent],
+                  colors: [Color(0x33000000), Colors.transparent],
                 ),
               ),
             ),
@@ -1855,7 +1870,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           left: 0,
           right: 0,
           bottom: 0,
-          height: (_cleanMode ? 48 : 185) + safeBot,
+          height: (_cleanMode ? 44 : 118) + safeBot,
           child: IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -1863,8 +1878,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                   begin: Alignment.bottomCenter,
                   end: Alignment.topCenter,
                   colors: _cleanMode
-                      ? const [Color(0x44000000), Colors.transparent]
-                      : const [Color(0x99000000), Color(0x33000000), Colors.transparent],
+                      ? const [Color(0x33000000), Colors.transparent]
+                      : const [Color(0x47000000), Color(0x14000000), Colors.transparent],
                 ),
               ),
             ),

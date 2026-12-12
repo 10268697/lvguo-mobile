@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import '../core/format.dart';
+import '../core/native_bridge.dart';
 import '../core/theme.dart';
 
 /// 氛围光晕液态画布背景：让上层液态玻璃拥有真实的透光、折射与层次感
@@ -117,7 +119,8 @@ class LiquidGlass extends StatelessWidget {
   }
 }
 
-/// 全局统一亮色毛玻璃 Toast，前面自动带 App 图标
+/// 全局提示：Android 普通提示直接走系统原生 Toast（完全跟随当前手机系统样式）；
+/// 仅带可点击操作按钮（action）或非 Android 平台时回退为轻量 SnackBar
 void showLvguoToast(
   BuildContext context,
   String message, {
@@ -125,6 +128,11 @@ void showLvguoToast(
   EdgeInsetsGeometry? margin,
   SnackBarAction? action,
 }) {
+  if (message.trim().isEmpty) return;
+  if (Platform.isAndroid && action == null) {
+    NativeBridge.showToast(message, isLong: duration.inMilliseconds >= 3000);
+    return;
+  }
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
   messenger.hideCurrentSnackBar();

@@ -109,6 +109,17 @@ class NativeBridge {
     return {'versionName': '1.0.0', 'versionCode': 1};
   }
 
+  /// 系统原生 Toast（仅 Android）：普通提示走系统样式，不受应用布局与弹窗影响
+  static Future<void> showToast(String message, {bool isLong = false}) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _ch.invokeMethod<bool>('showToast', {
+        'message': message,
+        'isLong': isLong,
+      });
+    } catch (_) {}
+  }
+
   /// 调起系统安装器安装已下载的 APK
   static Future<Map<String, dynamic>> installApk(String path) async {
     if (Platform.isAndroid) {

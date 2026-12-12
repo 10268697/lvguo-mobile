@@ -303,7 +303,9 @@ class _CommentSheetBodyState extends State<_CommentSheetBody> {
   Widget build(BuildContext context) {
     final c = widget.darkOverride ? LvguoColors.dark : LvguoColors.of(context);
     final kb = MediaQuery.viewInsetsOf(context).bottom;
-    final safeBot = MediaQuery.paddingOf(context).bottom;
+    final padBot = MediaQuery.paddingOf(context).bottom;
+    final viewPadBot = MediaQuery.viewPaddingOf(context).bottom;
+    final safeBot = padBot > 0 ? padBot : viewPadBot;
     final h = MediaQuery.sizeOf(context).height * 0.72;
     final countLabel = _total > 0 ? '$_total条评论' : '评论';
 
@@ -400,7 +402,7 @@ class _CommentSheetBodyState extends State<_CommentSheetBody> {
                     : c.fill2;
 
                 return Container(
-                  padding: EdgeInsets.fromLTRB(12, 8, 12, (kb > 0 ? 8 : (safeBot > 0 ? safeBot : 10))),
+                  padding: EdgeInsets.fromLTRB(12, 10, 12, kb > 0 ? 10 : (safeBot + 14)),
                   decoration: BoxDecoration(
                     border: Border(top: BorderSide(color: c.sep, width: 0.5)),
                   ),

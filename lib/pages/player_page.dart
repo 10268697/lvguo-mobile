@@ -2109,20 +2109,28 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 top: topPos,
                 child: Center(
                   child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onTap: _toggleFullscreen,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.56),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.22), width: 0.75),
-                      ),
+                    child: LiquidGlass(
+                      borderRadius: BorderRadius.circular(18),
+                      blur: 22,
+                      darkOverride: true,
+                      color: const Color(0x4610141A),
+                      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(CupertinoIcons.fullscreen, size: 14, color: Colors.white),
                           SizedBox(width: 6),
-                          Text('全屏观看', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                          Text(
+                            '全屏观看',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
                         ],
                       ),
                     ),

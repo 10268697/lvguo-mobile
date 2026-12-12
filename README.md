@@ -7,7 +7,6 @@
 **[`lvguo-core`](https://github.com/Amor5207/lvguo-core) 的官方衍生作品 · 基于 Kotlin 与 `lvguo-core` 构建的安卓短剧客户端**
 
 [![Derivative](https://img.shields.io/badge/derivative%20of-lvguo--core-16a34a?style=flat-square)](https://github.com/Amor5207/lvguo-core)
-[![Flutter](https://img.shields.io/badge/Flutter-Android%20%7C%20iOS%20%7C%20iPadOS-02569B?style=flat-square)](https://flutter.dev)
 [![Release](https://img.shields.io/github/v/release/10268697/lvguo-mobile?style=flat-square&color=22c55e)](https://github.com/10268697/lvguo-mobile/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 
@@ -36,7 +35,7 @@ Android（`arm64-v8a`）预编译安装包已直接附在 [GitHub Releases](http
 ## 功能特性
 
 - **纯本地核心直连**：通过后台 Isolate 调用 `liblvguo_core.so`（Android）或 `LvguoCore.xcframework`（iOS / iPadOS），内建本地 CENC 流式解密服务，无需自建后端服务器，支持 `lvguo-core` 动态核心热更新与版本检查。
-- **手机与平板 / iPad 自适应布局**：采用液态玻璃（Liquid Glass）浅 / 深双主题视觉语言，手机端采用悬浮胶囊底栏与沉浸式竖屏体验，平板 / iPad 自动切换宽屏侧边导航与多列网格。
+- **手机与平板自适应布局**：采用液态玻璃（Liquid Glass）浅 / 深双主题视觉语言，手机端采用悬浮胶囊底栏与沉浸式竖屏体验，自动切换宽屏侧边导航与多列网格。
 - **便捷原生授权登录**：
   - **扫码 + 一键跳转授权**：保留二维码与「保存图片」，同时支持一键调起红果短剧 App 完成授权并自动回传同步；
   - **手机号登录 + 短信二次验证一键发送**：触发短信二次验证时支持一键打开系统短信并自动预填号码与内容。

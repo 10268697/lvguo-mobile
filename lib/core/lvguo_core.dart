@@ -224,6 +224,9 @@ class LvguoCore {
       // 上游 lvguo-core 的 android-tv 与手机端共用同一个 target（android-arm64-v8a）与同一清单。
       'updateMode': Platform.isAndroid ? 'default' : 'disabled',
       'customUpdateUrl': '',
+      // Core 1.3.0 可选策略：分类页单次请求默认只跑 1 轮上游翻页，让首屏先出结果；
+      // 续拉（翻页）在 category.list 里单次传 maxRounds=4 仍多轮凑齐。
+      'options': {'categoryMaxRounds': 1},
     });
     final res = await _send('init', cfg);
     final map = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
@@ -494,14 +497,19 @@ class LvguoCore {
     int offset = 0,
     String session = '',
     bool noCache = false,
+    int? maxRounds,
   }) async {
-    final d = await call('category.list', {
+    final params = <String, dynamic>{
       'type': type,
       'board': board,
       'selected': selected,
       'offset': offset,
       'session': session,
-    }, noCache);
+      // 仅在需要覆盖默认轮次时带上：首屏不传（走 init 的 1 轮），翻页传 4 多轮凑齐。
+      // 不传时也能与预热写入的缓存 key 保持一致。
+      if (maxRounds != null) 'maxRounds': maxRounds,
+    };
+    final d = await call('category.list', params, noCache);
     return d is Map ? Map<String, dynamic>.from(d) : {};
   }
 

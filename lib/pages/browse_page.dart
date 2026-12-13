@@ -192,6 +192,8 @@ class _BrowsePageState extends State<BrowsePage> {
         offset: reset ? 0 : _offset,
         session: reset ? '' : _session,
         noCache: forceRefresh,
+        // 首屏走 init 默认的 1 轮（先出结果）；续拉/翻页单次覆盖为 4 轮，一次补更多条目
+        maxRounds: reset ? null : 4,
       );
       if (!mounted || seq != _reqSeq) return;
       final list = (res['items'] is List)

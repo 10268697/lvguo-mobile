@@ -203,18 +203,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      # 核心现已改用本仓库内置的补丁版 liblvguo_core.so（分类页首轮先出补丁，
-      # 基于上游 core-v1.2.4 源码本地构建、版本号不变以免被热更通道覆盖）。
-      # 不再从上游同步二进制，只校验内置文件存在；热更新仍由 core 内建通道负责升级。
-      - name: 校验内置核心存在
-        run: |
-          set -euo pipefail
-          SO="android/app/src/main/jniLibs/arm64-v8a/liblvguo_core.so"
-          if [ ! -f "$SO" ]; then
-            echo "::error::缺少内置核心 $SO（补丁版 core 必须随仓库提交）"
-            exit 1
-          fi
-          ls -l "$SO"
+      # 每次发版都把上游 lvguo-core 最新核心打进 APK：即使热更不可用也能播最新解析链路
+      - name: 同步上游最新核心（lvguo-core）
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tool/sync_upstream_core.py --dest android/app/src/main/jniLibs --allow-fail
 
       - name: 恢复签名密钥
         env:

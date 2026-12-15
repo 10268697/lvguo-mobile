@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'native_bridge.dart';
@@ -41,6 +41,9 @@ class UpdateService {
   static const String repo = '10268697/lvguo-mobile';
   static const String _manifestUrl =
       'https://github.com/10268697/lvguo-mobile/releases/latest/download/version.json';
+
+  /// 原生安装器回调通道：后台延迟安装 / 授权返回后的结果都从这里回传
+  static const MethodChannel _updateEvents = MethodChannel('lvguo_mobile/update_events');
 
   String appVersionName = '1.0.0';
   int appVersionCode = 1;
@@ -99,16 +102,8 @@ class UpdateService {
     if (_checkedOnLaunch) return;
     _checkedOnLaunch = true;
     try {
-      // 优先续装：用户刚在系统设置中开启「允许安装未知应用」后进程被杀重启，直接继续安装
-      if (Platform.isAndroid) {
-        try {
-          final pending = await NativeBridge.peekPendingApk();
-          if (pending != null && pending.isNotEmpty) {
-            final ok = await NativeBridge.resumePendingInstall();
-            if (ok && context.mounted) return;
-          }
-        } catch (_) {}
-      }
+      // 待安装包的续装统一由原生 onResume() 负责（能覆盖后台延迟与授权返回两种情况），
+      // Dart 侧不再插手，避免两处抢同一条 pending 记录。
       final info = await checkAppUpdate();
       if (!info.hasUpdate || info.kind == 'signature' || !context.mounted) return;
       await showUpdateDialog(context, info);
@@ -118,17 +113,36 @@ class UpdateService {
   Future<String> downloadApk(
     String url, {
     required void Function(double progress) onProgress,
-    String expectedSha256 = '',
-    int maxRetries = 3,
+    int versionCode = 0,
+    int expectedSize = 0,
   }) async {
     final dir = await getTemporaryDirectory();
-    final apkFile = File('${dir.path}/lvguo_update.apk');
-    final partFile = File('${dir.path}/lvguo_update.apk.part');
+    // 按版本号命名：从「未知来源」设置页返回或再次点击更新时，能直接复用已下完的包，不必重下 13MB
+    final name = versionCode > 0 ? 'lvguo_update_$versionCode.apk' : 'lvguo_update.apk';
+    final apkFile = File('${dir.path}/$name');
+    final partFile = File('${dir.path}/$name.part');
 
-    // 清理残留的旧完整包，保留 .part 用于续传
+    // 已下载且大小完整：直接复用（sha256 交给原生安装器在后台线程复核）
     if (await apkFile.exists()) {
+      final len = await apkFile.length();
+      if (len > 0 && (expectedSize <= 0 || len == expectedSize)) {
+        onProgress(1.0);
+        return apkFile.path;
+      }
       await apkFile.delete();
     }
+
+    // 清理其它版本残留（完整包与 .part），只保留本次要用的这两个文件
+    try {
+      await for (final entity in dir.list()) {
+        final n = entity.uri.pathSegments.isNotEmpty ? entity.uri.pathSegments.last : '';
+        if (n.startsWith('lvguo_update') && n != name && n != '$name.part') {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
@@ -216,7 +230,7 @@ class UpdateService {
           throw Exception('下载失败 (HTTP $code)');
         }
 
-        // 下载完成：把 .part 重命名为正式 APK
+        // 下载完成：把 .part 重命名为正式 APK（sha256 由原生安装器在后台线程流式复核，避免阻塞 UI）
         if (await partFile.length() > 0) {
           if (await apkFile.exists()) {
             await apkFile.delete();
@@ -224,13 +238,12 @@ class UpdateService {
           await partFile.rename(apkFile.path);
         }
 
-        // SHA-256 校验（文件 ~13MB，同步执行约 100-300ms，可接受）
-        if (expectedSha256.isNotEmpty) {
-          final bytes = await apkFile.readAsBytes();
-          final digest = sha256.convert(bytes).toString();
-          if (digest != expectedSha256.toLowerCase().trim()) {
+        // 大小对不上说明服务端返回了错误内容，删掉重来，别把坏包交给安装器
+        if (expectedSize > 0) {
+          final len = await apkFile.length();
+          if (len != expectedSize) {
             await apkFile.delete();
-            throw Exception('安装包校验失败，请重试');
+            throw Exception('安装包大小异常（$len/$expectedSize），请重试');
           }
         }
         onProgress(1.0);
@@ -257,14 +270,59 @@ class UpdateService {
       return '${mb.toStringAsFixed(1)} MB';
     }
 
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: !info.force,
-      barrierColor: Colors.black.withValues(alpha: c.isDark ? 0.56 : 0.34),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => PopScope(
-          canPop: !info.force && !downloading,
-          child: Dialog(
+    // 原生安装器把结果（成功 / 待授权 / 已延迟到回前台 / 失败）回传到这里，
+    // 弹窗不在前台时 setDlg 会因 dialogCtx 已卸载而自动跳过。
+    StateSetter? dialogSetState;
+    BuildContext? dialogCtx;
+    if (Platform.isAndroid) {
+      _updateEvents.setMethodCallHandler((call) async {
+        if (call.method != 'onInstallResult' || call.arguments is! Map) return;
+        final res = Map<String, dynamic>.from(call.arguments as Map);
+        final dCtx = dialogCtx;
+        final setDlg = dialogSetState;
+        if (dCtx == null || !dCtx.mounted || setDlg == null) return;
+        if (res['deferred'] == true) {
+          setDlg(() {
+            downloading = false;
+            errorText = '下载完成，返回应用后将自动继续安装';
+          });
+        } else if (res['ok'] == true) {
+          if (!info.force) {
+            Navigator.pop(dCtx);
+          } else {
+            setDlg(() {
+              downloading = false;
+              errorText = null;
+            });
+          }
+        } else if (res['needPermission'] == true) {
+          setDlg(() {
+            downloading = false;
+            errorText = (res['error'] ??
+                    '请在系统设置中允许安装未知来源应用，返回后将自动继续（或再次点击立即更新）')
+                .toString();
+          });
+        } else {
+          setDlg(() {
+            downloading = false;
+            errorText = (res['error'] ?? '无法调起安装器').toString();
+          });
+        }
+      });
+    }
+
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !info.force,
+        barrierColor: Colors.black.withValues(alpha: c.isDark ? 0.56 : 0.34),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) {
+            dialogCtx = ctx;
+            dialogSetState = setDlg;
+            return PopScope(
+            canPop: !info.force && !downloading,
+            child: Dialog(
             backgroundColor: Colors.transparent,
             elevation: 0,
             insetPadding: const EdgeInsets.symmetric(horizontal: 30),
@@ -399,7 +457,8 @@ class UpdateService {
                                   try {
                                     downloadedPath = await downloadApk(
                                       info.url,
-                                      expectedSha256: info.sha256,
+                                      versionCode: info.versionCode,
+                                      expectedSize: info.size,
                                       onProgress: (p) {
                                         if (ctx.mounted) setDlg(() => progress = p);
                                       },
@@ -417,14 +476,30 @@ class UpdateService {
                                   // 下载完成：只有弹窗仍在前台时才自动进入安装
                                   if (!ctx.mounted) return;
 
-                                  final res = await NativeBridge.installApk(downloadedPath);
+                                  // sha256 一并交给原生，由后台线程流式复核后再调起安装器
+                                  final res = await NativeBridge.installApk(
+                                    downloadedPath,
+                                    sha256: info.sha256,
+                                  );
                                   if (!ctx.mounted) return;
-                                  if (res['ok'] == true) {
-                                    if (!info.force) Navigator.pop(ctx);
+                                  if (res['deferred'] == true) {
+                                    setDlg(() {
+                                      downloading = false;
+                                      errorText = '下载完成，返回应用后将自动继续安装';
+                                    });
+                                  } else if (res['ok'] == true) {
+                                    if (!info.force) {
+                                      Navigator.pop(ctx);
+                                    } else {
+                                      setDlg(() {
+                                        downloading = false;
+                                        errorText = null;
+                                      });
+                                    }
                                   } else if (res['needPermission'] == true) {
                                     setDlg(() {
                                       downloading = false;
-                                      errorText = '请在系统设置中允许安装未知来源应用，返回后将自动继续安装';
+                                      errorText = '请在系统设置中允许安装未知来源应用，返回后将自动继续（或再次点击立即更新）';
                                     });
                                   } else {
                                     setDlg(() {
@@ -457,8 +532,16 @@ class UpdateService {
               ),
             ),
           ),
+            );
+          },
         ),
-      ),
-    );
+      );
+    } finally {
+      dialogCtx = null;
+      dialogSetState = null;
+      if (Platform.isAndroid) {
+        _updateEvents.setMethodCallHandler(null);
+      }
+    }
   }
 }

@@ -1,24 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'native_bridge.dart';
 import 'theme.dart';
-
-/// 顶层函数：后台 isolate 做 SHA-256 文件校验，避免大文件阻塞 UI
-bool _sha256Check(List<String> args) {
-  final path = args[0];
-  final expected = args[1].toLowerCase().trim();
-  try {
-    final bytes = File(path).readAsBytesSync();
-    return sha256.convert(bytes).toString() == expected;
-  } catch (_) {
-    return false;
-  }
-}
 
 class AppUpdateInfo {
   final bool hasUpdate;
@@ -237,10 +224,11 @@ class UpdateService {
           await partFile.rename(apkFile.path);
         }
 
-        // SHA-256 校验移到后台 isolate，避免阻塞 UI
+        // SHA-256 校验（文件 ~13MB，同步执行约 100-300ms，可接受）
         if (expectedSha256.isNotEmpty) {
-          final ok = await compute(_sha256Check, <String>[apkFile.path, expectedSha256]);
-          if (!ok) {
+          final bytes = await apkFile.readAsBytes();
+          final digest = sha256.convert(bytes).toString();
+          if (digest != expectedSha256.toLowerCase().trim()) {
             await apkFile.delete();
             throw Exception('安装包校验失败，请重试');
           }
@@ -262,7 +250,6 @@ class UpdateService {
     double progress = 0;
     bool downloading = false;
     String? errorText;
-    bool userWatchingProgress = true;
 
     String fmtSize(int bytes) {
       if (bytes <= 0) return '';
@@ -277,10 +264,6 @@ class UpdateService {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => PopScope(
           canPop: !info.force && !downloading,
-          onPop: () async {
-            userWatchingProgress = false;
-            return !info.force && !downloading;
-          },
           child: Dialog(
             backgroundColor: Colors.transparent,
             elevation: 0,
@@ -431,11 +414,8 @@ class UpdateService {
                                     return;
                                   }
 
-                                  // 下载完成：只有用户仍在前台盯着进度条时才自动进入安装
-                                  if (!userWatchingProgress) {
-                                    if (ctx.mounted) Navigator.pop(ctx);
-                                    return;
-                                  }
+                                  // 下载完成：只有弹窗仍在前台时才自动进入安装
+                                  if (!ctx.mounted) return;
 
                                   final res = await NativeBridge.installApk(downloadedPath);
                                   if (!ctx.mounted) return;

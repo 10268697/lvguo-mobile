@@ -1071,7 +1071,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     } catch (e) {
       if (context.mounted) {
-        showLvguoToast(context, '检查更新失败：${e.toString().replaceFirst('Exception: ', '')}');
+        showLvguoToast(context, UpdateService.friendlyError(e));
       }
     }
   }

@@ -119,6 +119,41 @@ class UpdateService {
     } catch (_) {}
   }
 
+  /// 把底层异常翻译成用户看得懂的话。
+  /// 之前直接把 `e.toString()` 贴到界面上，用户看到的是
+  /// `SocketHTTP connection timed out after 0:00:08.000000, host: github.com, port: 443` 这种原文，
+  /// 既不知道发生了什么也不知道该怎么办。网络类异常一律归为「网络问题」并引导用浏览器兜底。
+  static String friendlyError(Object e) {
+    final raw = e.toString().replaceFirst('Exception: ', '').trim();
+    // 代码里主动抛的中文提示（安装包大小异常、校验不通过等）已经是人话，原样返回
+    if (RegExp(r'[\u4e00-\u9fa5]').hasMatch(raw)) return raw;
+    final low = raw.toLowerCase();
+    const netSigns = [
+      'timed out',
+      'timeout',
+      'socketexception',
+      'connection refused',
+      'connection reset',
+      'connection closed',
+      'failed host lookup',
+      'network is unreachable',
+      'network unreachable',
+      'no route to host',
+      'handshake',
+      'os error: connection',
+    ];
+    if (netSigns.any(low.contains)) {
+      return '网络连接失败，请检查网络后重试';
+    }
+    if (low.contains('pathnotfound') || low.contains('no such file')) {
+      return '本地缓存异常，请重试';
+    }
+    if (low.contains('certificate') || low.contains('handshake failed')) {
+      return '安全连接建立失败，请检查网络后重试';
+    }
+    return '更新失败：$raw';
+  }
+
   Future<String> downloadApk(
     String url, {
     required void Function(double progress) onProgress,
@@ -475,7 +510,7 @@ class UpdateService {
                                     if (ctx.mounted) {
                                       setDlg(() {
                                         downloading = false;
-                                        errorText = e.toString().replaceFirst('Exception: ', '');
+                                        errorText = friendlyError(e);
                                       });
                                     }
                                     return;
@@ -536,6 +571,32 @@ class UpdateService {
                       ),
                     ],
                   ),
+                  // 应用内下载走不通时（网络被拦、被限速等）给一条一定能走的路：
+                  // 用系统浏览器打开本通道的下载地址，用户自己开代理也能装上。
+                  // 只在出错后出现，平时不占位置；打的仍是本通道的地址，不跨通道。
+                  if (Platform.isAndroid && errorText != null && !downloading) ...[
+                    const SizedBox(height: 10),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () async {
+                        final u = info.url;
+                        if (u.isEmpty) return;
+                        await launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
+                      },
+                      child: Container(
+                        height: 38,
+                        alignment: Alignment.center,
+                        child: Text(
+                          '用浏览器下载',
+                          style: TextStyle(
+                            color: c.accent,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

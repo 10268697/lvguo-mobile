@@ -110,6 +110,15 @@ class UpdateService {
     } catch (_) {}
   }
 
+  /// 删除临时文件，不存在时静默跳过。
+  /// `File.delete()` 在文件不存在时会抛 PathNotFoundException —— 首次下载时 `.part` 并不存在，
+  /// v1.0.21/v1.0.22 就是在这里踩了无条件 delete 的坑，导致全新下载直接失败。
+  static Future<void> _removeQuietly(File f) async {
+    try {
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
   Future<String> downloadApk(
     String url, {
     required void Function(double progress) onProgress,
@@ -129,7 +138,7 @@ class UpdateService {
         onProgress(1.0);
         return apkFile.path;
       }
-      await apkFile.delete();
+      await _removeQuietly(apkFile);
     }
 
     // 清理其它版本残留（完整包与 .part），只保留本次要用的这两个文件
@@ -177,7 +186,7 @@ class UpdateService {
 
         // 416 Range Not Satisfiable：已有字节数 >= 总大小，清理 .part 重头来
         if (code == 416) {
-          await partFile.delete();
+          await _removeQuietly(partFile);
           have = 0;
           // 重新发起请求（不带 Range）
           continue;
@@ -188,7 +197,7 @@ class UpdateService {
           final cr = resp.headers.value('content-range');
           if (cr == null || !cr.startsWith('bytes $have-')) {
             // Content-Range 不匹配：清理 .part 重头来
-            await partFile.delete();
+            await _removeQuietly(partFile);
             have = 0;
             // 重新发起请求（不带 Range）
             continue;
@@ -208,9 +217,9 @@ class UpdateService {
           } finally {
             await sink.close();
           }
-        } else if (code == 200) {
-          // 服务器不支持续传：从头来
-          await partFile.delete();
+        } else if (code == 200 || code == 206) {
+          // 服务器不支持续传（或没带 Range 也回了 206）：从头写
+          await _removeQuietly(partFile);
           have = 0;
           final total = resp.contentLength;
           int received = 0;
@@ -231,18 +240,17 @@ class UpdateService {
         }
 
         // 下载完成：把 .part 重命名为正式 APK（sha256 由原生安装器在后台线程流式复核，避免阻塞 UI）
-        if (await partFile.length() > 0) {
-          if (await apkFile.exists()) {
-            await apkFile.delete();
-          }
+        final wroteOk = await partFile.exists() && (await partFile.length()) > 0;
+        if (wroteOk) {
+          await _removeQuietly(apkFile);
           await partFile.rename(apkFile.path);
         }
 
         // 大小对不上说明服务端返回了错误内容，删掉重来，别把坏包交给安装器
-        if (expectedSize > 0) {
+        if (expectedSize > 0 && wroteOk) {
           final len = await apkFile.length();
           if (len != expectedSize) {
-            await apkFile.delete();
+            await _removeQuietly(apkFile);
             throw Exception('安装包大小异常（$len/$expectedSize），请重试');
           }
         }

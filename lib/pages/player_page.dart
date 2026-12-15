@@ -2805,11 +2805,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                                 label: qLabel,
                                 onTap: _showFsQualitySheet,
                               ),
-                              const SizedBox(width: 8),
-                              _fsQuickPill(
-                                label: '选集',
-                                onTap: _showEpisodeSheet,
-                              ),
+                              // 全屏不再放「选集」胶囊：全屏只留播放相关控制，画面更纯粹；
+                              // 换集走上一集/下一集或退出全屏后的选集条。
                               const SizedBox(width: 6),
                               GestureDetector(
                                 behavior: HitTestBehavior.opaque,

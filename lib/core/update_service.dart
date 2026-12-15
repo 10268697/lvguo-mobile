@@ -1,11 +1,24 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'native_bridge.dart';
 import 'theme.dart';
+
+/// 顶层函数：后台 isolate 做 SHA-256 文件校验，避免大文件阻塞 UI
+bool _sha256Check(List<String> args) {
+  final path = args[0];
+  final expected = args[1].toLowerCase().trim();
+  try {
+    final bytes = File(path).readAsBytesSync();
+    return sha256.convert(bytes).toString() == expected;
+  } catch (_) {
+    return false;
+  }
+}
 
 class AppUpdateInfo {
   final bool hasUpdate;
@@ -99,6 +112,16 @@ class UpdateService {
     if (_checkedOnLaunch) return;
     _checkedOnLaunch = true;
     try {
+      // 优先续装：用户刚在系统设置中开启「允许安装未知应用」后进程被杀重启，直接继续安装
+      if (Platform.isAndroid) {
+        try {
+          final pending = await NativeBridge.peekPendingApk();
+          if (pending != null && pending.isNotEmpty) {
+            final ok = await NativeBridge.resumePendingInstall();
+            if (ok && context.mounted) return;
+          }
+        } catch (_) {}
+      }
       final info = await checkAppUpdate();
       if (!info.hasUpdate || info.kind == 'signature' || !context.mounted) return;
       await showUpdateDialog(context, info);
@@ -109,45 +132,126 @@ class UpdateService {
     String url, {
     required void Function(double progress) onProgress,
     String expectedSha256 = '',
+    int maxRetries = 3,
   }) async {
     final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/lvguo_update.apk');
-    if (await file.exists()) {
-      await file.delete();
+    final apkFile = File('${dir.path}/lvguo_update.apk');
+    final partFile = File('${dir.path}/lvguo_update.apk.part');
+
+    // 清理残留的旧完整包，保留 .part 用于续传
+    if (await apkFile.exists()) {
+      await apkFile.delete();
     }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
-      final req = await client.getUrl(Uri.parse(url));
-      final resp = await req.close();
-      if (resp.statusCode != 200) {
-        throw Exception('下载失败 (${resp.statusCode})');
-      }
-      final total = resp.contentLength;
-      int received = 0;
-      final sink = file.openWrite();
-      try {
-        await for (final chunk in resp) {
-          sink.add(chunk);
-          received += chunk.length;
-          if (total > 0) {
-            onProgress((received / total).clamp(0.0, 1.0));
+      String targetUrl = url;
+      for (int hop = 0; hop < 4; hop++) {
+        final req = await client.getUrl(Uri.parse(targetUrl));
+        req.headers.set(HttpHeaders.userAgentHeader, 'lvguo-mobile');
+
+        // 已存在部分下载：尝试 Range 续传
+        int have = 0;
+        if (await partFile.exists()) {
+          have = await partFile.length();
+        }
+        if (have > 0) {
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=$have-');
+        }
+
+        final resp = await req.close();
+        final code = resp.statusCode;
+
+        // 处理重定向（301/302/303/307/308）
+        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+          final loc = resp.headers.value('location');
+          if (loc == null || loc.trim().isEmpty) {
+            throw Exception('下载失败：服务器返回空重定向');
+          }
+          targetUrl = Uri.parse(targetUrl).resolve(loc.trim()).toString();
+          // 消费掉重定向响应体，避免连接未正确释放
+          await resp.transform(utf8.decoder).join();
+          continue;
+        }
+
+        // 416 Range Not Satisfiable：已有字节数 >= 总大小，清理 .part 重头来
+        if (code == 416) {
+          await partFile.delete();
+          have = 0;
+          // 重新发起请求（不带 Range）
+          continue;
+        }
+
+        // 206 Partial Content：续传
+        if (code == 206 && have > 0) {
+          final cr = resp.headers.value('content-range');
+          if (cr == null || !cr.startsWith('bytes $have-')) {
+            // Content-Range 不匹配：清理 .part 重头来
+            await partFile.delete();
+            have = 0;
+            // 重新发起请求（不带 Range）
+            continue;
+          }
+          // 续传：追加写入
+          final sink = partFile.openWrite(mode:FileMode.append);
+          try {
+            int received = have;
+            final total = resp.contentLength > 0 ? resp.contentLength + have : 0;
+            await for (final chunk in resp) {
+              sink.add(chunk);
+              received += chunk.length;
+              if (total > 0) {
+                onProgress((received / total).clamp(0.0, 1.0));
+              }
+            }
+          } finally {
+            await sink.close();
+          }
+        } else if (code == 200) {
+          // 服务器不支持续传：从头来
+          await partFile.delete();
+          have = 0;
+          final total = resp.contentLength;
+          int received = 0;
+          final sink = partFile.openWrite();
+          try {
+            await for (final chunk in resp) {
+              sink.add(chunk);
+              received += chunk.length;
+              if (total > 0) {
+                onProgress((received / total).clamp(0.0, 1.0));
+              }
+            }
+          } finally {
+            await sink.close();
+          }
+        } else {
+          throw Exception('下载失败 (HTTP $code)');
+        }
+
+        // 下载完成：把 .part 重命名为正式 APK
+        if (await partFile.length() > 0) {
+          if (await apkFile.exists()) {
+            await apkFile.delete();
+          }
+          await partFile.rename(apkFile.path);
+        }
+
+        // SHA-256 校验移到后台 isolate，避免阻塞 UI
+        if (expectedSha256.isNotEmpty) {
+          final ok = await compute(_sha256Check, <String>[apkFile.path, expectedSha256]);
+          if (!ok) {
+            await apkFile.delete();
+            throw Exception('安装包校验失败，请重试');
           }
         }
-      } finally {
-        await sink.close();
+        onProgress(1.0);
+        return apkFile.path;
       }
-      // 清单里带 sha256 时做一次完整性校验，避免半包 / 代理劫持导致装包失败
-      if (expectedSha256.isNotEmpty) {
-        final digest = sha256.convert(await file.readAsBytes()).toString();
-        if (digest != expectedSha256.toLowerCase().trim()) {
-          try {
-            await file.delete();
-          } catch (_) {}
-          throw Exception('安装包校验失败，请重试');
-        }
-      }
-      onProgress(1.0);
-      return file.path;
+      throw Exception('下载失败：重定向次数过多');
+    } catch (e) {
+      // 网络中途断流（Clean EOF）：保留 .part，下次调用时自动续传
+      rethrow;
     } finally {
       client.close(force: true);
     }
@@ -158,6 +262,7 @@ class UpdateService {
     double progress = 0;
     bool downloading = false;
     String? errorText;
+    bool userWatchingProgress = true;
 
     String fmtSize(int bytes) {
       if (bytes <= 0) return '';
@@ -172,6 +277,10 @@ class UpdateService {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => PopScope(
           canPop: !info.force && !downloading,
+          onPop: () async {
+            userWatchingProgress = false;
+            return !info.force && !downloading;
+          },
           child: Dialog(
             backgroundColor: Colors.transparent,
             elevation: 0,
@@ -211,7 +320,7 @@ class UpdateService {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '发现新版本 v${info.versionName}',
+                              info.force ? '重要版本更新 v${info.versionName}' : '发现新版本 v${info.versionName}',
                               style: TextStyle(color: c.t1, fontSize: 16.5, fontWeight: FontWeight.w800),
                             ),
                             if (info.size > 0)
@@ -303,29 +412,15 @@ class UpdateService {
                                     progress = 0;
                                     errorText = null;
                                   });
+                                  String? downloadedPath;
                                   try {
-                                    final path = await downloadApk(
+                                    downloadedPath = await downloadApk(
                                       info.url,
                                       expectedSha256: info.sha256,
                                       onProgress: (p) {
                                         if (ctx.mounted) setDlg(() => progress = p);
                                       },
                                     );
-                                    final res = await NativeBridge.installApk(path);
-                                    if (!ctx.mounted) return;
-                                    if (res['ok'] == true) {
-                                      if (!info.force) Navigator.pop(ctx);
-                                    } else if (res['needPermission'] == true) {
-                                      setDlg(() {
-                                        downloading = false;
-                                        errorText = '请在系统设置中允许安装未知来源应用后重试';
-                                      });
-                                    } else {
-                                      setDlg(() {
-                                        downloading = false;
-                                        errorText = (res['error'] ?? '无法调起安装器').toString();
-                                      });
-                                    }
                                   } catch (e) {
                                     if (ctx.mounted) {
                                       setDlg(() {
@@ -333,6 +428,29 @@ class UpdateService {
                                         errorText = e.toString().replaceFirst('Exception: ', '');
                                       });
                                     }
+                                    return;
+                                  }
+
+                                  // 下载完成：只有用户仍在前台盯着进度条时才自动进入安装
+                                  if (!userWatchingProgress) {
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    return;
+                                  }
+
+                                  final res = await NativeBridge.installApk(downloadedPath);
+                                  if (!ctx.mounted) return;
+                                  if (res['ok'] == true) {
+                                    if (!info.force) Navigator.pop(ctx);
+                                  } else if (res['needPermission'] == true) {
+                                    setDlg(() {
+                                      downloading = false;
+                                      errorText = '请在系统设置中允许安装未知来源应用，返回后将自动继续安装';
+                                    });
+                                  } else {
+                                    setDlg(() {
+                                      downloading = false;
+                                      errorText = (res['error'] ?? '无法调起安装器').toString();
+                                    });
                                   }
                                 },
                           child: Container(

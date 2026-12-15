@@ -132,4 +132,47 @@ class NativeBridge {
     }
     return {'ok': false, 'error': '当前平台暂不支持自动安装'};
   }
+
+  /// 跳转系统设置页前落盘待安装 APK 路径（防止进程重启丢失）
+  static Future<bool> savePendingApk(String path) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _ch.invokeMethod<bool>('savePendingApk', {'path': path});
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 查询是否有待续装的 APK（开启未知来源权限后返回）
+  static Future<String?> peekPendingApk() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _ch.invokeMethod<Map>('peekPendingApk');
+      if (res != null) {
+        final path = (res['path'] ?? '').toString();
+        return path.isEmpty ? null : path;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 清除待续装记录
+  static Future<void> clearPendingApk() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _ch.invokeMethod<bool>('clearPendingApk');
+    } catch (_) {}
+  }
+
+  /// 返回前台时尝试自动续装待安装包
+  static Future<bool> resumePendingInstall() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _ch.invokeMethod<bool>('resumePendingInstall');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

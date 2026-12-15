@@ -105,6 +105,20 @@ class MainActivity : FlutterActivity() {
                     val path = call.argument<String>("path") ?: ""
                     result.success(installApkFile(path))
                 }
+                "savePendingApk" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    result.success(savePendingApk(path))
+                }
+                "peekPendingApk" -> {
+                    result.success(mapOf("path" to (peekPendingApk() ?: "")))
+                }
+                "clearPendingApk" -> {
+                    clearPendingApk()
+                    result.success(true)
+                }
+                "resumePendingInstall" -> {
+                    result.success(resumePendingInstall())
+                }
                 // 系统原生 Toast：跟随当前 ROM 样式，独立于应用布局，弹窗/全屏时也不会被挡住
                 "showToast" -> {
                     val message = call.argument<String>("message") ?: ""
@@ -153,25 +167,107 @@ class MainActivity : FlutterActivity() {
         val file = File(path)
         if (!file.isFile) return mapOf("ok" to false, "error" to "安装包文件不存在")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:$packageName")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // 先同步落盘待安装路径：Android 8-15 切换「允许未知来源」会杀掉并重启进程，必须用 commit() 防丢失
+            savePendingApk(path)
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return try {
                 startActivity(intent)
-            } catch (_: Exception) {}
-            return mapOf("ok" to false, "needPermission" to true)
+                mapOf("ok" to false, "needPermission" to true)
+            } catch (_: Exception) {
+                mapOf("ok" to false, "error" to "无法跳转系统设置页")
+            }
+        }
+        clearPendingApk()
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    setClipData(android.content.ClipData.newRawUri("apk", uri))
+                } catch (_: Exception) {}
+            }
+            startActivity(intent)
+            mapOf("ok" to true)
+        } catch (e: Exception) {
+            mapOf("ok" to false, "error" to (e.message ?: "无法调起安装器"))
+        }
+    }
+
+    // ---------------- 未知来源权限待安装路径持久化 ----------------
+
+    companion object {
+        private const val PENDING_PREFS = "lvguo_update_pending"
+        private const val PENDING_PATH_KEY = "pending_apk_path"
+        private const val PENDING_AT_KEY = "pending_apk_at"
+        private const val PENDING_TTL_MS = 10 * 60_000L // 10 分钟 TTL
+    }
+
+    private fun savePendingApk(path: String) {
+        try {
+            getSharedPreferences(PENDING_PREFS, MODE_PRIVATE).edit()
+                .putString(PENDING_PATH_KEY, path)
+                .putLong(PENDING_AT_KEY, System.currentTimeMillis())
+                .commit()
+        } catch (_: Exception) {}
+    }
+
+    private fun peekPendingApk(): String? {
+        try {
+            val sp = getSharedPreferences(PENDING_PREFS, MODE_PRIVATE)
+            val path = sp.getString(PENDING_PATH_KEY, null) ?: return null
+            val at = sp.getLong(PENDING_AT_KEY, 0L)
+            if (System.currentTimeMillis() - at > PENDING_TTL_MS) {
+                clearPendingApk()
+                return null
+            }
+            val f = File(path)
+            if (!f.isFile) {
+                clearPendingApk()
+                return null
+            }
+            return path
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
+    private fun clearPendingApk() {
+        try {
+            getSharedPreferences(PENDING_PREFS, MODE_PRIVATE).edit()
+                .remove(PENDING_PATH_KEY)
+                .remove(PENDING_AT_KEY)
+                .commit()
+        } catch (_: Exception) {}
+    }
+
+    /** 返回前台时尝试续装待安装包；返回 true 表示已处理（不再走正常更新检查流程）。 */
+    private fun resumePendingInstall(): Boolean {
+        val path = peekPendingApk() ?: return false
+        clearPendingApk()
+        val file = File(path)
+        if (!file.isFile) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            // 权限还没开：重新落盘，等用户下次回来
+            savePendingApk(path)
+            return false
         }
         return try {
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    setClipData(android.content.ClipData.newRawUri("apk", uri))
+                } catch (_: Exception) {}
             }
             startActivity(intent)
-            mapOf("ok" to true)
-        } catch (e: Exception) {
-            mapOf("ok" to false, "error" to (e.message ?: "无法调起安装器"))
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -300,6 +396,18 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         clearMediaSession()
         super.onDestroy()
+    }
+
+    /** 返回前台时自动续装待安装包（用户刚在系统设置中开启「允许安装未知应用」后回来）。 */
+    override fun onResume() {
+        super.onResume()
+        // 仅在有 pending 记录时才检查，避免每次 resume 都做 IO
+        try {
+            val sp = getSharedPreferences(PENDING_PREFS, MODE_PRIVATE)
+            if (sp.contains(PENDING_PATH_KEY)) {
+                resumePendingInstall()
+            }
+        } catch (_: Exception) {}
     }
 
     @Deprecated("Deprecated in Java")

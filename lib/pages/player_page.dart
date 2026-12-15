@@ -2355,7 +2355,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
             ),
           ),
-        // 底部剧名 + 偏方正选集/清屏条（清屏时仍保留选集条与退出清屏按钮，时间独立展示在剧名行右侧）
+        // 底部剧名 + 选集/纯净模式条。纯净模式下整条不渲染，画面只留视频本身；
+        // 退出纯净模式靠轻点画面（见本视图最外层 GestureDetector 的 onTap），
+        // 所以纯净模式里不需要再留一个「退出」按钮。
         Positioned(
           left: 12,
           right: 12,
@@ -2414,7 +2416,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-              Row(
+              if (!_cleanMode) Row(
                 children: [
                   Expanded(
                     child: GestureDetector(
@@ -2444,17 +2446,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                                 ),
                               ),
                             ),
-                            if (_cleanMode && _dur.inMilliseconds > 0) ...[
-                              Text(
-                                '${fmtDuration(_pos)}/${fmtDuration(_dur)}',
-                                style: const TextStyle(
-                                  color: Colors.white60,
-                                  fontSize: 10.5,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                            ],
                             const Icon(CupertinoIcons.chevron_up, color: Colors.white70, size: 15),
                           ],
                         ),
@@ -2462,21 +2453,19 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  // 纯净模式入口：这一整条只在非纯净模式渲染，所以这里恒为「进入」状态，
+                  // 不再需要「退出」文字与绿色高亮（退出纯净模式改为轻点画面）。
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _cleanMode = !_cleanMode),
+                    onTap: () => setState(() => _cleanMode = true),
                     child: Container(
                       height: 38,
-                      padding: EdgeInsets.symmetric(horizontal: _cleanMode ? 10 : 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
-                        color: _cleanMode
-                            ? const Color(0x33A6E86A)
-                            : Colors.white.withValues(alpha: 0.14),
+                        color: Colors.white.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: _cleanMode
-                              ? const Color(0x88A6E86A)
-                              : Colors.white.withValues(alpha: 0.16),
+                          color: Colors.white.withValues(alpha: 0.16),
                           width: 0.7,
                         ),
                       ),
@@ -2486,19 +2475,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                           ModernIcon(
                             ModernIconType.cleanScreen,
                             size: 17,
-                            color: _cleanMode ? const Color(0xFFA6E86A) : Colors.white,
+                            color: Colors.white,
                           ),
-                          if (_cleanMode) ...[
-                            const SizedBox(width: 4),
-                            const Text(
-                              '退出',
-                              style: TextStyle(
-                                color: Color(0xFFA6E86A),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),

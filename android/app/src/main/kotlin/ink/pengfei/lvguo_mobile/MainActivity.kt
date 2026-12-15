@@ -32,6 +32,10 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "lvguo_mobile/native"
         private const val HONGGUO_PKG = "com.phoenix.read"
         private const val REQ_PICK_IMAGE = 10901
+        private const val PENDING_PREFS = "lvguo_update_pending"
+        private const val PENDING_PATH_KEY = "pending_apk_path"
+        private const val PENDING_AT_KEY = "pending_apk_at"
+        private const val PENDING_TTL_MS = 600000L // 10 分钟
     }
 
     private var methodChannel: MethodChannel? = null
@@ -198,13 +202,6 @@ class MainActivity : FlutterActivity() {
     }
 
     // ---------------- 未知来源权限待安装路径持久化 ----------------
-
-    companion object {
-        private const val PENDING_PREFS = "lvguo_update_pending"
-        private const val PENDING_PATH_KEY = "pending_apk_path"
-        private const val PENDING_AT_KEY = "pending_apk_at"
-        private const val PENDING_TTL_MS = 10 * 60_000L // 10 分钟 TTL
-    }
 
     private fun savePendingApk(path: String) {
         try {

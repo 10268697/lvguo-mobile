@@ -1847,9 +1847,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           ),
         // 顶部和底部轻渐变遮罩（保证无底色白字图标清晰）。
         // 参数刻意压得很淡：这两层是常驻的，越黑视频被压掉的可见面积越多。
-        // 顶部只保 20% 黑、高 52dp；底部原来 60% 黑铺 185dp（占屏 17%），现改 28% 黑、118dp，
-        // 只覆盖剧名/进度条/选集条本身，上下多出来的画面全部还给视频。
-        Positioned(
+        // 顶部暗角：给顶栏控件垫底。纯净模式下顶栏整排隐藏，这层暗角也一起去掉，画面更干净。
+        // 底部暗角保留（纯净模式下只剩 44dp 极淡一层），细进度条仍看得清。
+        if (!_cleanMode) Positioned(
           left: 0,
           right: 0,
           top: 0,
@@ -1958,8 +1958,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
             ),
           ),
-        // 对齐红果官方顶栏：左「< 第X集」 + 右「⏱ 1.0x 倍速」「⋮ 更多」（清屏时仍保留，方便随时切换）
-        Positioned(
+        // 对齐红果官方顶栏：左「< 第X集」 + 右「⏱ 1.0x 倍速」「⋮ 更多」。
+        // 纯净模式下整排隐藏（含返回箭头），退出纯净模式靠轻点画面，退出后再点返回。
+        if (!_cleanMode) Positioned(
           left: 4,
           right: 6,
           top: safeTop + 2,

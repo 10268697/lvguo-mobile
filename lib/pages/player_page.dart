@@ -83,6 +83,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   final Map<int, Future<void>> _preparingFutures = {};
   final Map<int, List<DanmakuItem>> _danmakuMap = {};
   final Map<int, bool> _isOfflineMap = {};
+  /// 每集播放初始化失败原因：以前 catch (_) {} 全吞掉，失败就永远转圈。
+  /// 现在按集记录并展示在画面上，方便定位鸿蒙等兼容层的解码/网络问题。
+  final Map<int, String> _episodeErrors = {};
 
   bool _isPlaying = false;
   bool _dragging = false;
@@ -390,6 +393,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _preparingFutures.clear();
     _danmakuMap.clear();
     _isOfflineMap.clear();
+    _episodeErrors.clear();
     if (!mounted) return;
     if (label != null && label.isNotEmpty) {
       showLvguoToast(context, '即将连播下一季：$label');
@@ -441,6 +445,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (idx < 0 || idx >= _episodes.length) return;
     _reportProgress();
     _current = idx;
+    _episodeErrors.remove(idx);
     _refreshCommentTotal();
 
     // 暂停其他容器，保留 [idx-1, idx, idx+1, idx+2] 释放更远的控制器
@@ -501,35 +506,47 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   Future<void> _doPrepareEpisode(int idx, {required bool autoPlay}) async {
+    VideoPlayerController? tmpCtrl;
+    String stage = '准备播放';
     try {
       final ep = _episodes[idx];
       final vid = _epVid(ep);
-      if (vid.isEmpty) return;
+      if (vid.isEmpty) {
+        throw Exception('该集没有有效 vid');
+      }
 
       // 优先检查本地离线缓存文件
       final localPath = await LvguoCore.instance.downloadLocal(vid);
-      late VideoPlayerController ctrl;
       if (localPath != null && File(localPath).existsSync()) {
         _isOfflineMap[idx] = true;
-        ctrl = VideoPlayerController.file(File(localPath));
+        tmpCtrl = VideoPlayerController.file(File(localPath));
       } else {
         _isOfflineMap[idx] = false;
         final q = AppState.instance.preferredQuality;
         String url = LvguoCore.instance.buildMediaUrl(vid, quality: q);
         if (url.isEmpty) {
-          final playRes = await LvguoCore.instance.play(vid, q: q);
+          stage = '获取播放地址';
+          final playRes = await LvguoCore.instance
+              .play(vid, q: q)
+              .timeout(const Duration(seconds: 20));
           url = (playRes['playUrl'] ?? '').toString();
         }
-        if (url.isEmpty) return;
-        ctrl = VideoPlayerController.networkUrl(Uri.parse(url));
+        if (url.isEmpty) {
+          throw Exception('core 未返回播放地址');
+        }
+        stage = '初始化视频解码器';
+        tmpCtrl = VideoPlayerController.networkUrl(Uri.parse(url));
       }
 
-      await ctrl.initialize();
+      await tmpCtrl.initialize().timeout(const Duration(seconds: 20));
       if (!mounted || (_current - idx).abs() > 2) {
-        await ctrl.dispose();
+        await tmpCtrl.dispose();
         return;
       }
+      final ctrl = tmpCtrl;
+      tmpCtrl = null;
       _controllers[idx] = ctrl;
+      _episodeErrors.remove(idx);
       if ((autoPlay || _current == idx) && _current == idx) {
         ctrl.removeListener(_onActiveTick);
         ctrl.addListener(_onActiveTick);
@@ -545,7 +562,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         _onActiveTick();
       }
       if (mounted) setState(() {});
-    } catch (_) {}
+    } catch (e) {
+      // 不再静默吞异常：记录到画面上并打日志，便于真机定位兼容层问题
+      if (tmpCtrl != null) {
+        try { await tmpCtrl.dispose(); } catch (_) {}
+      }
+      final msg = '$stage失败：${e.toString().replaceFirst('Exception: ', '')}';
+      debugPrint('[lvguo] 第${idx + 1}集 $msg');
+      _episodeErrors[idx] = msg;
+      if (mounted) setState(() {});
+    }
   }
 
   void _onActiveTick() {
@@ -1699,7 +1725,45 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           else
             const ColoredBox(color: Colors.black),
           Container(color: Colors.black.withValues(alpha: 0.45)),
-          const Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2)),
+          if (_episodeErrors.containsKey(idx))
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline_rounded, color: Colors.white70, size: 28),
+                    const SizedBox(height: 10),
+                    const Text('播放失败', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${_episodeErrors[idx]}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.45),
+                    ),
+                    const SizedBox(height: 16),
+                    GestureDetector(
+                      onTap: () {
+                        _episodeErrors.remove(idx);
+                        setState(() {});
+                        _activateEpisode(idx);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+                        ),
+                        child: const Text('重试', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            const Center(child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2)),
         ],
       );
     }

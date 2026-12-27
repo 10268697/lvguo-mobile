@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../core/app_state.dart';
+import '../core/codec_probe.dart';
 import '../core/emoji.dart';
 import '../core/format.dart';
 import '../core/lvguo_core.dart';
@@ -1708,6 +1709,54 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     );
   }
 
+  /// 内测专用：探测 core 能否提供 H.264 源，以及设备有无软件 HEVC 解码器
+  Future<void> _showCodecProbeDialog(int idx) async {
+    final vid = idx < _episodes.length ? _epVid(_episodes[idx]) : '';
+    if (vid.isEmpty || !mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        backgroundColor: Color(0xFF1E1E22),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+            SizedBox(width: 14),
+            Text('正在探测 H.264 源…', style: TextStyle(color: Colors.white, fontSize: 13)),
+          ],
+        ),
+      ),
+    );
+    final res = await CodecProbe.run(vid);
+    debugPrint('[CodecProbe]\n$res');
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: const Color(0xFF1E1E22),
+        title: const Text('编码探测报告', style: TextStyle(color: Colors.white, fontSize: 15)),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              res,
+              style: const TextStyle(color: Colors.white70, fontSize: 11, height: 1.4),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildVideoSurface(int idx) {
     final ctrl = _controllers[idx];
     final cover = pickCover(_detail);
@@ -1758,6 +1807,19 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                         child: const Text('重试', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    GestureDetector(
+                      onTap: () => _showCodecProbeDialog(idx),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.20)),
+                        ),
+                        child: const Text('探测 H.264 源', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1767,6 +1829,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         ],
       );
     }
+
     final ar = ctrl.value.aspectRatio > 0 ? ctrl.value.aspectRatio : 9 / 16;
     final sz = ctrl.value.size;
     final vp = VideoPlayer(

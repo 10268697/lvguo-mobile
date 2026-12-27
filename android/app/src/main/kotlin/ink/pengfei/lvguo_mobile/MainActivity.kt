@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaCodecList
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -61,6 +62,9 @@ class MainActivity : FlutterActivity() {
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_EVENT_CHANNEL)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "listHevcDecoders" -> {
+                    result.success(listHevcDecoders())
+                }
                 "isHongguoInstalled" -> {
                     result.success(isPackageInstalled(HONGGUO_PKG))
                 }
@@ -659,6 +663,26 @@ class MainActivity : FlutterActivity() {
             mapOf("ok" to true)
         } catch (e: Exception) {
             mapOf("ok" to false, "error" to (e.message ?: "无法打开系统短信应用"))
+        }
+    }
+
+    /** 内测诊断：枚举设备支持的 video/hevc 解码器，用于判断是否存在软件 HEVC 解码器 */
+    private fun listHevcDecoders(): Map<String, Any> {
+        return try {
+            val list = MediaCodecList(MediaCodecList.ALL_CODECS)
+            val out = mutableListOf<String>()
+            for (info in list.codecInfos) {
+                if (info.isEncoder) continue
+                if (info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) }) {
+                    val sw = info.name.contains("google", ignoreCase = true) ||
+                        info.name.contains("sw", ignoreCase = true) ||
+                        info.name.contains("software", ignoreCase = true)
+                    out.add("${info.name} [${if (sw) "可能软解" else "硬解/未知"}]")
+                }
+            }
+            mapOf("ok" to true, "decoders" to out)
+        } catch (e: Exception) {
+            mapOf("ok" to false, "error" to (e.message ?: "枚举失败"))
         }
     }
 }

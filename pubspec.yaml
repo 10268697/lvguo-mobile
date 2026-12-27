@@ -27,6 +27,12 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^5.0.0
 
+# 本地化 video_player_android 2.13.0：仅注入 DefaultRenderersFactory.setEnableDecoderFallback(true)，
+# 解决鸿蒙 4.2 / 部分设备 HEVC 硬解失败后不回退系统软解的问题（保持原分辨率，不降档）。
+dependency_overrides:
+  video_player_android:
+    path: local_plugins/video_player_android
+
 flutter:
   uses-material-design: true
   assets:
